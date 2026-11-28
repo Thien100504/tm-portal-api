@@ -23,7 +23,7 @@ BLACKLIST_PREFIX = "token_blacklist:"
 
 
 def _remaining_ttl(payload: dict) -> int:
-    """Seconds until the token expires (jose encodes exp as a UTC timestamp)."""
+    """Seconds until the token expires (exp is a UTC timestamp)."""
     return max(int(payload.get("exp", 0) - time.time()), 0)
 
 
