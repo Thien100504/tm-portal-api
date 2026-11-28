@@ -801,6 +801,7 @@ Reply EXACTLY in the following JSON format (no markdown, no extra text outside J
             messages=[{"role": "user", "content": prompt}],
             max_tokens=llm.max_tokens(),
             temperature=0.4,
+            **llm.task_options(),
         )
         elapsed_ms = int((_time.monotonic() - t0) * 1000)
         usage = response.usage

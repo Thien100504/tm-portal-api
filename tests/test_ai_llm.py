@@ -704,3 +704,20 @@ async def test_a_provider_quota_is_reported_as_such():
         [], create=AsyncMock(side_effect=Quota("Rate limit reached"))
     )
     assert text == "[error:chatbot.error_rate_limited]"
+
+
+def test_task_options_turn_off_thinking_for_nemotron_only():
+    off = {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    with patch.object(llm, "get_settings", return_value=_settings(NVIDIA_API_KEY="k")):
+        assert llm.task_options() == off
+    # Another NVIDIA model, or another provider, would reject the unknown field
+    other_model = _settings(
+        NVIDIA_API_KEY="k", AI_TASK_MODEL="moonshotai/kimi-k3.1-pro"
+    )
+    with patch.object(llm, "get_settings", return_value=other_model):
+        assert llm.task_options() == {}
+    other_provider = _settings(
+        OPENAI_API_KEY="k", OPENAI_MODEL_NAME="nvidia/nemotron-x"
+    )
+    with patch.object(llm, "get_settings", return_value=other_provider):
+        assert llm.task_options() == {}
