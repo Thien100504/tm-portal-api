@@ -62,6 +62,19 @@ def max_tokens() -> int:
     return get_settings().AI_MAX_TOKENS
 
 
+def task_options() -> dict[str, Any]:
+    """
+    Extra request options for JSON jobs. Nemotron thinks before it answers by
+    default; for a JSON reply in Vietnamese that thinking alone can use the whole
+    max_tokens budget, so the reply is cut before any JSON comes out. JSON jobs
+    do not need it, so turn it off (about 15x fewer tokens, same answer).
+    Other models would reject the unknown field, so it is sent to Nemotron only.
+    """
+    if get_settings().NVIDIA_API_KEY and task_model().startswith("nvidia/nemotron"):
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    return {}
+
+
 def async_client() -> AsyncOpenAI:
     base_url, api_key = _endpoint()
     return AsyncOpenAI(base_url=base_url, api_key=api_key)

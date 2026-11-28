@@ -144,6 +144,7 @@ Example:
         temperature=0.3,
         top_p=0.8,
         max_tokens=llm.max_tokens(),
+        **llm.task_options(),
     )
     elapsed_ms = int((_time.monotonic() - t0) * 1000)
     content = response.choices[0].message.content or ""
@@ -312,6 +313,7 @@ Example:
         temperature=0.3,
         top_p=0.8,
         max_tokens=llm.max_tokens(),
+        **llm.task_options(),
     )
     elapsed_ms = int((_time.monotonic() - t0) * 1000)
     content = response.choices[0].message.content or ""
