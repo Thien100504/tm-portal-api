@@ -159,7 +159,8 @@ services:
 
   # ── worker.notify ─────────────────────────────────────────────────────────
   notify:
-    image: ${REGISTRY:-ghcr.io/thien100504}/tm-worker.notify:${TAG:-latest}
+    # worker.notify has its own version numbers, so it does not follow TAG
+    image: ${REGISTRY:-ghcr.io/thien100504}/tm-worker.notify:${NOTIFY_TAG:-latest}
     restart: unless-stopped
     command: ["python", "main.py", "all"]
     environment:
