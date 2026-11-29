@@ -73,6 +73,10 @@ TOOLS_SCHEMA = [
                         "type": "string",
                         "description": "Waterfall phase, from list_phases",
                     },
+                    "sprint": {
+                        "type": "string",
+                        "description": "Sprint name (list_sprints), 'current' for the active sprint, or 'backlog' (the default)",
+                    },
                 },
                 "required": ["title"],
             },
@@ -82,7 +86,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "update_task",
-            "description": "Change a task's status, priority, title, assignee or epic (look up the ID with list_tasks).",
+            "description": "Change a task's status, priority, title, assignee, epic, sprint or phase (look up the ID with list_tasks).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -101,6 +105,10 @@ TOOLS_SCHEMA = [
                     "phase_id": {
                         "type": "string",
                         "description": "Waterfall phase from list_phases, or 'none' to take the task out of its phase",
+                    },
+                    "sprint": {
+                        "type": "string",
+                        "description": "Move it to a sprint: its name (list_sprints), 'current' for the active sprint, or 'backlog' to take it out",
                     },
                 },
                 "required": ["task_id"],
@@ -453,6 +461,8 @@ def tools_for(
         props = tool["function"]["parameters"]["properties"]
         if not waterfall:
             props.pop("phase_id", None)
+        if waterfall or not features.get("enable_sprint", True):
+            props.pop("sprint", None)
         if not features.get("enable_members", True):
             props.pop("assignee", None)  # one person: tasks are assigned to them
         if not features.get("enable_epics", True):
@@ -629,6 +639,57 @@ async def _resolve_assignee(
     return None, f"'{wanted}' matches several members; ask the user which one"
 
 
+SPRINT_CLEAR = ("backlog", "none", "no sprint", "null", "")
+SPRINT_CURRENT = (
+    "current",
+    "active",
+    "this sprint",
+    "hiện tại",
+    "đang chạy",
+)  # vi-ok: Vietnamese user phrases
+
+
+async def _resolve_sprint(
+    db: AsyncSession, project_id: uuid.UUID, wanted
+) -> tuple[uuid.UUID | None, str | None, str | None]:
+    """A sprint argument -> (sprint id, its name, error). 'backlog' gives (None, None, None).
+    Only a planned or active sprint can receive tasks."""
+    text = str(wanted or "").strip()
+    low = text.lower()
+    if low in SPRINT_CLEAR:
+        return None, None, None
+    sprints = await sprint_manager.get_sprints_by_project(db, project_id)
+    if low in SPRINT_CURRENT:
+        found = [s for s in sprints if s.status == "active"]
+        if not found:
+            return None, None, "no sprint is active in this project (call list_sprints)"
+    else:
+        as_id = _uuid(text)
+        found = [s for s in sprints if s.id == as_id] if as_id else []
+        found = found or [s for s in sprints if s.name.lower() == low]
+        found = found or [s for s in sprints if low in s.name.lower()]
+        if not found:
+            return None, None, f"no sprint matches '{text}' (call list_sprints)"
+        if len(found) > 1:
+            return (
+                None,
+                None,
+                f"'{text}' matches several sprints; ask the user which one",
+            )
+    sprint = found[0]
+    if sprint.status == "completed":
+        return (
+            None,
+            None,
+            f"sprint '{sprint.name}' is completed; tasks can go only to a planned or active sprint",
+        )
+    return sprint.id, sprint.name, None
+
+
+def _sprint_allowed(features: dict, methodology: str | None) -> bool:
+    return features.get("enable_sprint", True) and methodology != "waterfall"
+
+
 def _epic_arg(value) -> tuple[uuid.UUID | None, bool]:
     """epic_id argument -> (id, clear)."""
     if value is None:
@@ -790,6 +851,14 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
 
     phase_id = _uuid(args.get("phase_id")) if methodology == "waterfall" else None
 
+    sprint_id, sprint_name = None, None
+    if args.get("sprint") and _sprint_allowed(features, methodology):
+        sprint_id, sprint_name, error = await _resolve_sprint(
+            db, project_id, args["sprint"]
+        )
+        if error:
+            return _failed(error, reason_key="chatbot.reason.sprint_not_found")
+
     task_in = TaskCreate(
         title=title,
         description=args.get("description"),
@@ -798,6 +867,7 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
         assignee_id=assignee_id,
         epic_id=epic_id,
         phase_id=phase_id,
+        sprint_id=sprint_id,
     )
     async with _write(db):
         task = await task_manager.create_task(db, task_in, creator_id=user.id)
@@ -816,7 +886,10 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
         assignee = await db.get(User, task.assignee_id)
         who = f", assigned to {assignee.full_name if assignee else 'a member'}"
     toast = _toast("success", "chatbot.toast.task_created", title=task.title)
-    return _ok(f"created task '{task.title}' (priority {task.priority}{who})", toast)
+    where = f", in sprint '{sprint_name}'" if sprint_name else ""
+    return _ok(
+        f"created task '{task.title}' (priority {task.priority}{who}{where})", toast
+    )
 
 
 async def _update_task(db, args, project_id, user, features, methodology=None, **_):
@@ -844,6 +917,12 @@ async def _update_task(db, args, project_id, user, features, methodology=None, *
         epic_id, clear = _epic_arg(args["epic_id"])
         if epic_id or clear:
             changes["epic_id"] = epic_id
+    if "sprint" in args and _sprint_allowed(features, methodology):
+        sprint_id, _, error = await _resolve_sprint(db, project_id, args["sprint"])
+        if error:
+            return _failed(error, reason_key="chatbot.reason.sprint_not_found")
+        if sprint_id != task.sprint_id:
+            changes["sprint_id"] = sprint_id
     if "phase_id" in args and methodology == "waterfall":
         phase_id, clear = _epic_arg(args["phase_id"])  # same "none" rule
         if phase_id or clear:
