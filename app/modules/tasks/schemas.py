@@ -96,6 +96,25 @@ class TaskStatusUpdate(BaseModel):
     override: bool = False  # For PMs to bypass dependency checks
 
 
+# Kanban multi-select drag sends at most this many tasks at once
+MAX_BULK_TASKS = 50
+
+
+class TaskBulkStatusUpdate(BaseModel):
+    task_ids: list[UUID] = Field(..., min_length=1, max_length=MAX_BULK_TASKS)
+    status: TaskStatus
+
+
+class TaskBulkFailure(BaseModel):
+    id: UUID
+    detail: str  # i18n error key, e.g. task.error_subtasks_not_done
+
+
+class TaskBulkStatusResult(BaseModel):
+    moved: list[UUID]
+    failed: list[TaskBulkFailure]
+
+
 class TaskPositionUpdate(BaseModel):
     status: TaskStatus
     insert_after_id: UUID | None = None
