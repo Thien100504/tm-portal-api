@@ -122,6 +122,10 @@ described here, say TaskManager does not have it (do not invent screens such as
   has email set up).
 
 ## Other
+- Sign-in safety: after 5 wrong passwords in a row the email is locked for 15
+  minutes; the login page warns when 2 or 1 tries are left and shows a
+  countdown while locked. An account disabled by an admin is signed out and the
+  login page says it was disabled (ask the workspace/system admin).
 - Account: register with email and password, or with "Sign up with Google" on
   the register page; an account made with Google then uses "Sign in with Google"
   on the login page (shown when the server has it on). An email+password account
