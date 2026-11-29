@@ -110,11 +110,13 @@ described here, say TaskManager does not have it (do not invent screens such as
   has email set up).
 
 ## Other
-- Account: sign in with email and password, or with the "Sign in with Google"
-  button on the login and register pages (shown when the server has it on). A
-  Google sign-in uses the account with the same email (Google must have verified
-  it) or creates a new one. An account made with Google has no password until
-  one is set in Profile → Security; after that both ways work.
+- Account: register with email and password, or with "Sign up with Google" on
+  the register page; an account made with Google then uses "Sign in with Google"
+  on the login page (shown when the server has it on). An email+password account
+  links Google in Profile → Security ("Link Google"), after which both ways
+  work. An account made with Google has no password until one is set in
+  Profile → Security; unlinking Google needs a password first. The profile
+  picture comes from Google when the account has none.
 - Search box in the left sidebar finds projects and tasks.
 - Pomodoro timer in the topbar (focus/break, pick a task, picture-in-picture,
   fullscreen, ambient sounds).
