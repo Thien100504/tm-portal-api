@@ -88,8 +88,13 @@ def test_a_personal_workspace_gets_no_sprint_epic_member_or_rule_tools():
 
 def test_a_team_workspace_gets_every_tool_of_its_way_of_working():
     every = {t["function"]["name"] for t in tools.TOOLS_SCHEMA}
-    # kanban / scrum: sprints, no phases
+    # scrum: sprints, no phases
     assert _names(tools.tools_for(TEAM, "scrum")) == every - tools.PHASE_TOOLS
+    # kanban: the board alone, neither sprints nor phases
+    assert (
+        _names(tools.tools_for(TEAM, "kanban"))
+        == every - tools.PHASE_TOOLS - tools.SPRINT_TOOLS
+    )
     # waterfall: phases instead of sprints, and tasks can be put in a phase
     waterfall = tools.tools_for(TEAM, "waterfall")
     assert _names(waterfall) == every - tools.SPRINT_TOOLS
@@ -117,6 +122,57 @@ async def test_phase_and_sprint_tools_follow_the_project(allowed):
         methodology="kanban",
     )
     assert "FAILED: this project uses kanban, not Waterfall phases" in phase
+
+
+def _offered(features, methodology):
+    return {t["function"]["name"] for t in tools.tools_for(features, methodology)}
+
+
+def _task_props(features, methodology):
+    [create] = [
+        t
+        for t in tools.tools_for(features, methodology)
+        if t["function"]["name"] == "create_task"
+    ]
+    return set(create["function"]["parameters"]["properties"])
+
+
+def test_only_scrum_projects_get_sprint_tools():
+    assert tools.SPRINT_TOOLS <= _offered(TEAM, "scrum")
+    for methodology in ("kanban", "waterfall"):
+        assert not tools.SPRINT_TOOLS & _offered(TEAM, methodology), methodology
+        assert "sprint" not in _task_props(TEAM, methodology), methodology
+    assert "sprint" in _task_props(TEAM, "scrum")
+    # a workspace without sprints: not even for Scrum
+    assert not tools.SPRINT_TOOLS & _offered({**TEAM, "enable_sprint": False}, "scrum")
+
+
+@pytest.mark.parametrize(
+    "features, methodology, allowed",
+    [
+        (TEAM, "scrum", True),
+        (TEAM, "kanban", False),
+        (TEAM, "waterfall", False),
+        ({**TEAM, "enable_sprint": False}, "scrum", False),
+        (TEAM, None, True),  # older callers without a methodology
+    ],
+)
+def test_sprint_allowed(features, methodology, allowed):
+    assert tools._sprint_allowed(features, methodology) is allowed
+
+
+@pytest.mark.asyncio
+async def test_sprint_tool_in_a_kanban_project_is_explained(allowed):
+    out = await tools.dispatch_tool_call(
+        _call("create_sprint", name="S1"),
+        uuid.uuid4(),
+        SimpleNamespace(id=uuid.uuid4()),
+        _db(),
+        features=TEAM,
+        methodology="kanban",
+    )
+    assert "FAILED: this is a Kanban project" in out
+    assert "sprint.error_not_scrum" in out
 
 
 @pytest.mark.asyncio

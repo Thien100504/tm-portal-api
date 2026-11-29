@@ -209,7 +209,8 @@ async def _run_chat(rounds, history=(), session_project=None, create=None):
     )
     project_row = MagicMock()
     project_row.one_or_none.return_value = (
-        SimpleNamespace(name="Shop"),
+        # a Scrum project: every tool, sprints included, is offered
+        SimpleNamespace(name="Shop", methodology="scrum"),
         SimpleNamespace(type="team"),
     )
     db.execute.return_value = project_row

@@ -181,8 +181,8 @@ def _stat_line(s: dict) -> str:
         f"- {s['name']} ({s.get('methodology', 'kanban')}): {s['total']} tasks, "
         f"{s['done']} done ({pct}%), {s['overdue']} overdue"
     )
-    # Waterfall projects run on phases, not sprints
-    if s.get("methodology") != "waterfall":
+    # only Scrum projects run on sprints (Waterfall: phases, Kanban: the board)
+    if s.get("methodology") == "scrum":
         line += f", active sprint: {s['sprint'] or 'none'}"
     return line
 
