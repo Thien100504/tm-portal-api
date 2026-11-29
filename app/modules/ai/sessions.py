@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ai import AIChatMessage, AIChatSession
+from app.models.ai import AIChatMessage, AIChatSession, chat_message_order
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.modules.projects.manager import project_manager
@@ -129,6 +129,6 @@ async def session_messages(
     query = (
         select(AIChatMessage)
         .where(AIChatMessage.session_id == session.id)
-        .order_by(AIChatMessage.created_at.asc())
+        .order_by(*chat_message_order())
     )
     return list((await db.execute(query)).scalars().all())

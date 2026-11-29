@@ -10,6 +10,7 @@ provider retires is a config change instead of a code change.
 import json
 import logging
 import re
+import uuid
 from typing import Any
 
 from openai import AsyncOpenAI, OpenAI
@@ -132,38 +133,112 @@ def _partial_tag_length(text: str, tag: str) -> int:
     return 0
 
 
-class ReasoningFilter:
-    """Drops <think>...</think> from a streamed reply, even when a tag is split across chunks."""
+class _BlockFilter:
+    """Drops <OPEN>...</CLOSE> blocks from a streamed reply, even when a tag is
+    split across chunks; keeps the dropped text in `captured`."""
 
-    OPEN = "<think>"
-    CLOSE = "</think>"
+    OPEN = ""
+    CLOSE = ""
 
     def __init__(self) -> None:
         self._pending = ""
-        self._thinking = False
+        self._inside = False
+        self._block = ""
+        self.captured: list[str] = []
 
     def feed(self, chunk: str) -> str:
         """Add a streamed chunk; return the part that is safe to show."""
         self._pending += chunk
         visible: list[str] = []
         while True:
-            tag = self.CLOSE if self._thinking else self.OPEN
+            tag = self.CLOSE if self._inside else self.OPEN
             idx = self._pending.find(tag)
             if idx != -1:
-                if not self._thinking:
+                if self._inside:
+                    self.captured.append(self._block + self._pending[:idx])
+                    self._block = ""
+                else:
                     visible.append(self._pending[:idx])
                 self._pending = self._pending[idx + len(tag) :]
-                self._thinking = not self._thinking
+                self._inside = not self._inside
                 continue
             keep = _partial_tag_length(self._pending, tag)
             cut = len(self._pending) - keep
-            if not self._thinking:
+            if self._inside:
+                self._block += self._pending[:cut]
+            else:
                 visible.append(self._pending[:cut])
             self._pending = self._pending[cut:]
             return "".join(visible)
 
     def flush(self) -> str:
-        """Return what is left once the stream ends."""
-        rest = "" if self._thinking else self._pending
-        self._pending = ""
+        """Return what is left once the stream ends (an unclosed block is captured)."""
+        if self._inside:
+            self.captured.append(self._block + self._pending)
+            rest = ""
+        else:
+            rest = self._pending
+        self._pending, self._block, self._inside = "", "", False
         return rest
+
+
+class ReasoningFilter(_BlockFilter):
+    """Drops <think>...</think> from a streamed reply, even when a tag is split across chunks."""
+
+    OPEN = "<think>"
+    CLOSE = "</think>"
+
+
+class ToolCallTextFilter(_BlockFilter):
+    """
+    Some models (Nemotron, Qwen) sometimes write a tool call as text instead of
+    calling it: <tool_call><function=create_sprint><parameter=name>Sprint 1
+    </parameter></function></tool_call>. That text must never reach the user;
+    parse_text_tool_calls turns the captured blocks into real calls.
+    """
+
+    OPEN = "<tool_call>"
+    CLOSE = "</tool_call>"
+
+
+_XML_FUNCTION = re.compile(r"<function=([\w.-]+)>(.*?)(?:</function>|$)", re.DOTALL)
+_XML_PARAMETER = re.compile(
+    r"<parameter=([\w.-]+)>(.*?)(?:</parameter>|(?=<parameter=)|$)", re.DOTALL
+)
+
+
+def parse_text_tool_calls(blocks: list[str], allowed: set[str]) -> list[dict]:
+    """Tool calls written as text (XML or JSON style) -> OpenAI-style calls.
+    Only tools offered to the model are kept."""
+    calls = []
+    for block in blocks:
+        found: list[tuple[str, dict]] = []
+        for name, body in _XML_FUNCTION.findall(block):
+            args = {key: value.strip() for key, value in _XML_PARAMETER.findall(body)}
+            found.append((name, args))
+        if not found:
+            try:
+                data = json.loads(block.strip())
+            except json.JSONDecodeError:
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("name"), str):
+                args = data.get("arguments") or data.get("parameters") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                found.append((data["name"], args if isinstance(args, dict) else {}))
+        for name, args in found:
+            if name in allowed:
+                calls.append(
+                    {
+                        "id": f"call_{uuid.uuid4().hex[:24]}",
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": json.dumps(args, ensure_ascii=False),
+                        },
+                    }
+                )
+    return calls

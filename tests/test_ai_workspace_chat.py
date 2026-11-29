@@ -431,6 +431,7 @@ async def test_only_workspace_members_can_create_a_project_through_the_chat():
 async def test_workspace_chat_creates_the_project_in_its_workspace():
     ws_id, user = uuid.uuid4(), SimpleNamespace(id=uuid.uuid4())
     db = AsyncMock()
+    db.begin_nested = MagicMock()  # async context manager (a SAVEPOINT)
     create = AsyncMock(return_value=SimpleNamespace(name="Shop"))
     with (
         patch.object(
@@ -463,6 +464,37 @@ async def test_workspace_chat_creates_the_project_in_its_workspace():
     )
     db.commit.assert_awaited()
     assert '"key": "chatbot.toast.project_created"' in out and '"name": "Shop"' in out
+
+
+@pytest.mark.asyncio
+async def test_a_failed_project_create_keeps_the_session_usable():
+    db = AsyncMock()
+    db.begin_nested = MagicMock()
+    with (
+        patch.object(
+            workspace_chat.project_manager,
+            "is_workspace_member",
+            AsyncMock(return_value=True),
+        ),
+        patch.object(
+            workspace_chat.project_manager,
+            "create_project_with_owner",
+            AsyncMock(side_effect=RuntimeError("db down")),
+        ),
+    ):
+        out = await workspace_chat.dispatch_workspace_tool(
+            _tool("create_project", {"name": "Shop"}),
+            [],
+            SimpleNamespace(id=uuid.uuid4()),
+            db,
+            workspace_id=uuid.uuid4(),
+        )
+    assert "chatbot.toast.project_create_failed" in out
+    assert "Nothing was changed" in out and "db down" not in out
+    # undone by the SAVEPOINT; db.rollback() expired the loaded user and projects
+    db.begin_nested.assert_called_once()
+    db.rollback.assert_not_awaited()
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
