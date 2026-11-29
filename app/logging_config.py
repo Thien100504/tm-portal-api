@@ -9,11 +9,30 @@ Provides:
 
 import json
 import logging
+import re
 import sys
 from contextvars import ContextVar
 from typing import Any
 
 correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="-")
+
+# Tokens passed in a URL: the WebSocket endpoints take the access token as
+# ?token=, and uvicorn logs every WebSocket URL with its query string
+_URL_SECRETS = re.compile(r"([?&](?:token|access_token)=)[^&\s\"']+", re.IGNORECASE)
+
+
+class RedactUrlTokens(logging.Filter):
+    """Replaces tokens in URLs with [redacted] before a line is written."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True  # a malformed record is left to the handler
+        redacted = _URL_SECRETS.sub(r"\1[redacted]", message)
+        if redacted != message:
+            record.msg, record.args = redacted, ()
+        return True
 
 
 class JSONFormatter(logging.Formatter):
@@ -70,7 +89,15 @@ def setup_logging(
             )
         )
 
+    handler.addFilter(RedactUrlTokens())
     root.addHandler(handler)
+
+    # uvicorn writes through its own handlers (logger filters only see records
+    # logged on that logger itself, so each one gets the filter)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, RedactUrlTokens) for f in logger.filters):
+            logger.addFilter(RedactUrlTokens())
 
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("pika").setLevel(logging.WARNING)
