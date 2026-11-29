@@ -53,6 +53,16 @@ class UserLogin(BaseModel):
     password: str
 
 
+class GoogleLoginRequest(BaseModel):
+    # the ID token (JWT) Google Identity Services gives the browser
+    credential: str = Field(..., min_length=20, max_length=8192)
+
+
+class AuthProvidersResponse(BaseModel):
+    # None when Google sign-in is off on this server
+    google_client_id: str | None = None
+
+
 class RefreshTokenRequest(BaseModel):
     refresh_token: str
 
@@ -78,3 +88,11 @@ class UserResponse(BaseModel):
     is_active: bool
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MeResponse(UserResponse):
+    """The signed-in user's own profile, with how they can sign in."""
+
+    # False for an account made through Google that has not set a password yet
+    has_password: bool
+    google_linked: bool

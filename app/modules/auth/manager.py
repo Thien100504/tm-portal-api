@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_manager import BaseManager
@@ -19,14 +19,50 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
         result = await db.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_email_ci(self, db: AsyncSession, email: str) -> User | None:
+        """Get a User by email, ignoring case (Google may differ in case from sign-up)"""
+        stmt = select(self.model).where(func.lower(self.model.email) == email.lower())
+        result = await db.execute(stmt)
+        return result.scalars().first()
+
+    async def get_by_google_sub(self, db: AsyncSession, sub: str) -> User | None:
+        stmt = select(self.model).where(self.model.google_sub == sub)
+        result = await db.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def create(self, db: AsyncSession, *, obj_in: UserCreate, **kwargs) -> User:
         """Override create to hash the password before saving"""
-        hashed_password = get_password_hash(obj_in.password)
-        db_user = User(
-            email=obj_in.email,
-            password_hash=hashed_password,
-            full_name=obj_in.full_name,
+        return await self._create_with_workspace(
+            db,
+            User(
+                email=obj_in.email,
+                password_hash=get_password_hash(obj_in.password),
+                full_name=obj_in.full_name,
+            ),
         )
+
+    async def create_from_google(
+        self,
+        db: AsyncSession,
+        *,
+        email: str,
+        full_name: str,
+        google_sub: str,
+        avatar_url: str | None,
+    ) -> User:
+        """A new account from Google sign-in: no password until the user sets one"""
+        return await self._create_with_workspace(
+            db,
+            User(
+                email=email,
+                password_hash=None,
+                full_name=full_name,
+                google_sub=google_sub,
+                avatar_url=avatar_url,
+            ),
+        )
+
+    async def _create_with_workspace(self, db: AsyncSession, db_user: User) -> User:
         db.add(db_user)
         await db.commit()
         await db.refresh(db_user)
