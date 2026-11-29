@@ -36,6 +36,7 @@ from app.modules.ai.schemas import (
 from app.modules.ai.workspace_chat import chat_with_workspace
 from app.modules.auth.dependencies import get_current_active_user
 
+
 router = APIRouter(prefix="/chat", tags=["ai"])
 
 
@@ -163,4 +164,6 @@ async def stream_chat_reply(
         reply = chat_with_workspace(
             db, session, body.content, current_user, lang=body.lang
         )
-    return StreamingResponse(reply, media_type="text/plain; charset=utf-8")
+    return StreamingResponse(
+        reply, media_type="text/plain; charset=utf-8", headers=ai_service.STREAM_HEADERS
+    )
