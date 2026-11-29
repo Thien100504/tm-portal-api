@@ -34,6 +34,8 @@ from app.modules.ai import pending_actions
 from app.modules.automation.manager import automation_manager
 from app.modules.epics.manager import epic_manager
 from app.modules.epics.schemas import EpicCreate, EpicUpdate
+from app.modules.phases.manager import phase_manager
+from app.modules.phases.schemas import PhaseCreate
 from app.modules.sprints.manager import sprint_manager
 from app.modules.sprints.schemas import SprintCreate
 from app.modules.tasks.manager import task_manager
@@ -67,6 +69,10 @@ TOOLS_SCHEMA = [
                         "description": "'me', or a project member's name or email (see list_members)",
                     },
                     "epic_id": {"type": "string", "description": "From list_epics"},
+                    "phase_id": {
+                        "type": "string",
+                        "description": "Waterfall phase, from list_phases",
+                    },
                 },
                 "required": ["title"],
             },
@@ -91,6 +97,10 @@ TOOLS_SCHEMA = [
                     "epic_id": {
                         "type": "string",
                         "description": "From list_epics, or 'none' to take the task out of its epic",
+                    },
+                    "phase_id": {
+                        "type": "string",
+                        "description": "Waterfall phase from list_phases, or 'none' to take the task out of its phase",
                     },
                 },
                 "required": ["task_id"],
@@ -246,6 +256,68 @@ TOOLS_SCHEMA = [
     {
         "type": "function",
         "function": {
+            "name": "list_phases",
+            "description": "List the phases of this Waterfall project in order, with status, dates and how many tasks are done.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_phase",
+            "description": "Add a phase at the end of this Waterfall project. Dates are optional, YYYY-MM-DD.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "start_date": {"type": "string"},
+                    "end_date": {"type": "string"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "start_phase",
+            "description": (
+                "Start a planned phase. In Waterfall a phase starts only when the phases "
+                "before it are done. Set override=true ONLY after the user explicitly "
+                "said to start it anyway."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phase_id": {"type": "string"},
+                    "override": {"type": "boolean"},
+                },
+                "required": ["phase_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "complete_phase",
+            "description": (
+                "Complete the phase in progress. It completes only when all its tasks are "
+                "done. Set override=true ONLY after the user explicitly said to complete it anyway."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phase_id": {"type": "string"},
+                    "override": {"type": "boolean"},
+                },
+                "required": ["phase_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "list_automations",
             "description": "List automation rules.",
             "parameters": {"type": "object", "properties": {}},
@@ -291,6 +363,9 @@ TOOL_PERMISSIONS = {
     "complete_sprint": "sprint.manage",
     "create_epic": "project.settings",
     "update_epic": "project.settings",
+    "create_phase": "project.settings",
+    "start_phase": "project.settings",
+    "complete_phase": "project.settings",
     "toggle_automation": "project.settings",
     "delete_automation": "project.settings",
 }
@@ -338,20 +413,46 @@ REASONS = {
     "sprint.error_not_active": "only the active sprint can be completed",
     "sprint.error_invalid_target_sprint": "the sprint to move unfinished tasks to is not valid",
     "sprint.error_no_target_sprint": "a sprint to move unfinished tasks to is needed",
+    "phase.error_previous_not_done": "the phases before it are not done yet (Waterfall order); ask the user whether to start it anyway",
+    "phase.error_tasks_not_done": "some of its tasks are not done; ask the user whether to complete it anyway",
+    "phase.error_not_planned": "only a phase that has not started can be started",
+    "phase.error_not_in_progress": "only the phase in progress can be completed",
+    "phase.error_too_many": "a project can have at most 20 phases",
+    "phase.error_end_before_start": "the end date is before the start date",
+    "task.error_invalid_phase": "that phase does not belong to this project",
 }
 
 
-def tools_for(features: dict[str, bool] | None) -> list[dict]:
-    """The tools offered to the model: only for features this workspace uses."""
-    if features is None:
-        return copy.deepcopy(TOOLS_SCHEMA)
+# A Waterfall project runs on phases, the others on a board or sprints
+PHASE_TOOLS = frozenset(
+    {"list_phases", "create_phase", "start_phase", "complete_phase"}
+)
+SPRINT_TOOLS = frozenset(
+    {"list_sprints", "create_sprint", "start_sprint", "complete_sprint"}
+)
+
+
+def tools_for(
+    features: dict[str, bool] | None, methodology: str | None = None
+) -> list[dict]:
+    """The tools offered to the model: only for features this workspace uses
+    and the project's way of working (phases for Waterfall, sprints otherwise)."""
+    features = features or {}
+    waterfall = methodology == "waterfall"
     offered = []
     for tool in TOOLS_SCHEMA:
-        feature = TOOL_FEATURES.get(tool["function"]["name"])
+        name = tool["function"]["name"]
+        feature = TOOL_FEATURES.get(name)
         if feature and not features.get(feature, True):
+            continue
+        if (name in PHASE_TOOLS and not waterfall) or (
+            name in SPRINT_TOOLS and waterfall
+        ):
             continue
         tool = copy.deepcopy(tool)
         props = tool["function"]["parameters"]["properties"]
+        if not waterfall:
+            props.pop("phase_id", None)
         if not features.get("enable_members", True):
             props.pop("assignee", None)  # one person: tasks are assigned to them
         if not features.get("enable_epics", True):
@@ -548,6 +649,7 @@ async def dispatch_tool_call(
     lang: str = "vi",
     session_id: uuid.UUID | None = None,
     features: dict[str, bool] | None = None,
+    methodology: str | None = None,
 ) -> str:
     try:
         if hasattr(tool_call, "function"):
@@ -571,6 +673,19 @@ async def dispatch_tool_call(
             f"{label} are turned off in this workspace (personal workspaces do not use them)",
             reason_key=f"chatbot.reason.feature_off.{feature}",
         )
+
+    # Phases belong to Waterfall projects, sprints to the others
+    if methodology is not None:
+        if name in PHASE_TOOLS and methodology != "waterfall":
+            return _failed(
+                f"this project uses {methodology}, not Waterfall phases; a project manager can switch it in Edit project",
+                reason_key="phase.error_not_waterfall",
+            )
+        if name in SPRINT_TOOLS and methodology == "waterfall":
+            return _failed(
+                "this is a Waterfall project: it is planned in phases, not sprints",
+                reason_key="chatbot.reason.waterfall_no_sprints",
+            )
 
     # The assistant acts for the user: every write needs the same permission as
     # doing it by hand (chatting only requires read access to the project)
@@ -598,6 +713,7 @@ async def dispatch_tool_call(
             user=current_user,
             session_id=session_id,
             features=features or {},
+            methodology=methodology,
         )
     except HTTPException as exc:
         return _refused(exc)
@@ -630,7 +746,7 @@ SUSPICIOUS_TITLES = (
 )
 
 
-async def _create_task(db, args, project_id, user, features, **_):
+async def _create_task(db, args, project_id, user, features, methodology=None, **_):
     title = str(args.get("title") or "").strip()
     if len(title) < 2 or any(p in title.lower() for p in SUSPICIOUS_TITLES):
         return _failed(
@@ -672,6 +788,8 @@ async def _create_task(db, args, project_id, user, features, **_):
         else (None, False)
     )
 
+    phase_id = _uuid(args.get("phase_id")) if methodology == "waterfall" else None
+
     task_in = TaskCreate(
         title=title,
         description=args.get("description"),
@@ -679,6 +797,7 @@ async def _create_task(db, args, project_id, user, features, **_):
         project_id=project_id,
         assignee_id=assignee_id,
         epic_id=epic_id,
+        phase_id=phase_id,
     )
     async with _write(db):
         task = await task_manager.create_task(db, task_in, creator_id=user.id)
@@ -700,7 +819,7 @@ async def _create_task(db, args, project_id, user, features, **_):
     return _ok(f"created task '{task.title}' (priority {task.priority}{who})", toast)
 
 
-async def _update_task(db, args, project_id, user, features, **_):
+async def _update_task(db, args, project_id, user, features, methodology=None, **_):
     task = await task_manager.get_by_id(db, _uuid(args.get("task_id")))
     if not task or task.project_id != project_id:
         return _failed(
@@ -725,6 +844,10 @@ async def _update_task(db, args, project_id, user, features, **_):
         epic_id, clear = _epic_arg(args["epic_id"])
         if epic_id or clear:
             changes["epic_id"] = epic_id
+    if "phase_id" in args and methodology == "waterfall":
+        phase_id, clear = _epic_arg(args["phase_id"])  # same "none" rule
+        if phase_id or clear:
+            changes["phase_id"] = phase_id
 
     new_assignee, assign = None, False
     if "assignee" in args and features.get("enable_members", True):
@@ -1010,6 +1133,69 @@ async def _update_epic(db, args, project_id, **_):
     return _ok(f"updated epic '{epic.name}'", toast)
 
 
+# ── phases (Waterfall) ───────────────────────────────────────────────────────
+
+
+async def _list_phases(db, project_id, **_):
+    phases = await phase_manager.list_phases(db, project_id)
+    if not phases:
+        return "OK: no phases yet (a project manager can add them, or use the standard phases on the Waterfall page)."
+    lines = [
+        f"- {p['position'] + 1}. {p['name']} (status: {p['status']}, tasks done: "
+        f"{p['done_count']}/{p['task_count']}, {p['start_date'] or '?'} -> {p['end_date'] or '?'})"
+        f" | ID: `{p['id']}`"
+        for p in phases
+    ]
+    return "OK: " + DATA_NOTICE + "\n".join(lines)
+
+
+async def _phase_of(db, value, project_id):
+    from app.models.phase import ProjectPhase
+
+    phase_uuid = _uuid(value)
+    phase = await db.get(ProjectPhase, phase_uuid) if phase_uuid else None
+    return phase if phase and phase.project_id == project_id else None
+
+
+async def _create_phase(db, args, project_id, **_):
+    phase_in = PhaseCreate(
+        name=str(args.get("name") or "").strip(),
+        description=args.get("description") or None,
+        start_date=_date(args.get("start_date")),
+        end_date=_date(args.get("end_date")),
+    )
+    async with _write(db):
+        phase = await phase_manager.create(db, project_id, phase_in)
+    toast = _toast("success", "chatbot.toast.phase_created", name=phase.name)
+    return _ok(
+        f"created phase '{phase.name}' (number {phase.position + 1}, planned)", toast
+    )
+
+
+async def _start_phase(db, args, project_id, **_):
+    phase = await _phase_of(db, args.get("phase_id"), project_id)
+    if not phase:
+        return _failed(
+            "phase not found (call list_phases)", reason_key="chatbot.reason.not_found"
+        )
+    async with _write(db):
+        await phase_manager.start(db, phase, bool(args.get("override")))
+    toast = _toast("success", "chatbot.toast.phase_started", name=phase.name)
+    return _ok(f"started phase '{phase.name}'", toast)
+
+
+async def _complete_phase(db, args, project_id, **_):
+    phase = await _phase_of(db, args.get("phase_id"), project_id)
+    if not phase:
+        return _failed(
+            "phase not found (call list_phases)", reason_key="chatbot.reason.not_found"
+        )
+    async with _write(db):
+        await phase_manager.complete(db, phase, bool(args.get("override")))
+    toast = _toast("success", "chatbot.toast.phase_completed", name=phase.name)
+    return _ok(f"completed phase '{phase.name}'", toast)
+
+
 # ── automation rules ─────────────────────────────────────────────────────────
 
 
@@ -1078,6 +1264,10 @@ _HANDLERS = {
     "list_epics": _list_epics,
     "create_epic": _create_epic,
     "update_epic": _update_epic,
+    "list_phases": _list_phases,
+    "create_phase": _create_phase,
+    "start_phase": _start_phase,
+    "complete_phase": _complete_phase,
     "list_automations": _list_automations,
     "toggle_automation": _toggle_automation,
     "delete_automation": _delete_automation,

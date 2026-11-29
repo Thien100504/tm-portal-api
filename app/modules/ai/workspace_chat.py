@@ -134,6 +134,7 @@ async def project_stats(db: AsyncSession, projects: list[Project]) -> list[dict]
                 "done": done,
                 "overdue": overdue,
                 "sprint": active.get(p.id),
+                "methodology": getattr(p, "methodology", None) or "kanban",
             }
         )
     stats.sort(key=lambda s: (-s["overdue"], -(s["total"] - s["done"])))
@@ -142,10 +143,14 @@ async def project_stats(db: AsyncSession, projects: list[Project]) -> list[dict]
 
 def _stat_line(s: dict) -> str:
     pct = round(100 * s["done"] / s["total"]) if s["total"] else 0
-    return (
-        f"- {s['name']}: {s['total']} tasks, {s['done']} done ({pct}%), "
-        f"{s['overdue']} overdue, active sprint: {s['sprint'] or 'none'}"
+    line = (
+        f"- {s['name']} ({s.get('methodology', 'kanban')}): {s['total']} tasks, "
+        f"{s['done']} done ({pct}%), {s['overdue']} overdue"
     )
+    # Waterfall projects run on phases, not sprints
+    if s.get("methodology") != "waterfall":
+        line += f", active sprint: {s['sprint'] or 'none'}"
+    return line
 
 
 async def _create_project(
