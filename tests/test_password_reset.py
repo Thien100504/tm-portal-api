@@ -100,7 +100,7 @@ def env():
         patch.object(pr.user_manager, "get_by_email_ci", lookup),
         patch.object(pr.settings, "PUBLIC_APP_URL", APP_URL),
     ):
-        pr._status_cache.update(at=0.0, value=False)
+        pr._status_cache.update(at=None, value=False)
         yield SimpleNamespace(redis=redis, lookup=lookup)
 
 
@@ -179,7 +179,7 @@ async def test_email_enabled_needs_the_public_url_and_smtp(env):
     with patch.object(pr.settings, "PUBLIC_APP_URL", ""):
         assert await pr.email_enabled() is False
     FakeNotify.configured = False
-    pr._status_cache.update(at=0.0, value=False)
+    pr._status_cache.update(at=None, value=False)
     assert await pr.email_enabled() is False
 
 
@@ -263,3 +263,11 @@ def test_tokens_of_accounts_never_reset_stay_valid():
 def test_the_new_password_follows_the_rules():
     with pytest.raises(ValidationError):
         ResetPasswordRequest(token="x" * 40, password="weakpass")
+
+
+@pytest.mark.asyncio
+async def test_first_check_right_after_boot_asks_worker_notify(env):
+    # time.monotonic() is small on a machine that just started: the empty cache
+    # must not count as a fresh "off"
+    with patch.object(pr.time, "monotonic", return_value=5.0):
+        assert await pr.email_enabled() is True

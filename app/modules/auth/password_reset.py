@@ -32,7 +32,8 @@ settings = get_settings()
 # requests per email per hour, beyond which no more emails are sent (silently)
 MAX_REQUESTS_PER_HOUR = 3
 _STATUS_TTL = 60  # seconds the "can the server send emails" answer is cached
-_status_cache: dict[str, float | bool] = {"at": 0.0, "value": False}
+# "at" is None until the first check (time.monotonic() starts near 0 after a boot)
+_status_cache: dict[str, float | bool | None] = {"at": None, "value": False}
 
 
 def _token_key(token: str) -> str:
@@ -49,7 +50,8 @@ async def email_enabled() -> bool:
     if not settings.PUBLIC_APP_URL:
         return False
     now = time.monotonic()
-    if now - float(_status_cache["at"]) < _STATUS_TTL:
+    checked_at = _status_cache["at"]
+    if checked_at is not None and now - float(checked_at) < _STATUS_TTL:
         return bool(_status_cache["value"])
     try:
         async with httpx.AsyncClient(timeout=5) as client:
