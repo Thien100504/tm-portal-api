@@ -86,10 +86,77 @@ def test_a_personal_workspace_gets_no_sprint_epic_member_or_rule_tools():
     assert "assignee" in _props(tools.TOOLS_SCHEMA, "create_task")
 
 
-def test_a_team_workspace_gets_every_tool():
-    assert _names(tools.tools_for(TEAM)) == {
-        t["function"]["name"] for t in tools.TOOLS_SCHEMA
-    }
+def test_a_team_workspace_gets_every_tool_of_its_way_of_working():
+    every = {t["function"]["name"] for t in tools.TOOLS_SCHEMA}
+    # kanban / scrum: sprints, no phases
+    assert _names(tools.tools_for(TEAM, "scrum")) == every - tools.PHASE_TOOLS
+    # waterfall: phases instead of sprints, and tasks can be put in a phase
+    waterfall = tools.tools_for(TEAM, "waterfall")
+    assert _names(waterfall) == every - tools.SPRINT_TOOLS
+    assert "phase_id" in _props(waterfall, "create_task")
+    assert "phase_id" not in _props(tools.tools_for(TEAM, "kanban"), "update_task")
+
+
+@pytest.mark.asyncio
+async def test_phase_and_sprint_tools_follow_the_project(allowed):
+    sprint = await tools.dispatch_tool_call(
+        _call("create_sprint", name="S1"),
+        uuid.uuid4(),
+        SimpleNamespace(id=uuid.uuid4()),
+        _db(),
+        features=TEAM,
+        methodology="waterfall",
+    )
+    assert "FAILED: this is a Waterfall project" in sprint
+    phase = await tools.dispatch_tool_call(
+        _call("list_phases"),
+        uuid.uuid4(),
+        SimpleNamespace(id=uuid.uuid4()),
+        _db(),
+        features=TEAM,
+        methodology="kanban",
+    )
+    assert "FAILED: this project uses kanban, not Waterfall phases" in phase
+
+
+@pytest.mark.asyncio
+async def test_the_phase_gate_is_explained_and_only_overridden_on_request(allowed):
+    from fastapi import HTTPException
+
+    project_id = uuid.uuid4()
+    phase = SimpleNamespace(id=uuid.uuid4(), project_id=project_id, name="Design")
+    db = _db()
+    db.get.return_value = phase
+    gate = AsyncMock(
+        side_effect=HTTPException(
+            status_code=400, detail="phase.error_previous_not_done"
+        )
+    )
+    with patch.object(tools.phase_manager, "start", gate):
+        out = await tools.dispatch_tool_call(
+            _call("start_phase", phase_id=str(phase.id)),
+            project_id,
+            SimpleNamespace(id=uuid.uuid4()),
+            db,
+            features=TEAM,
+            methodology="waterfall",
+        )
+    assert "FAILED: the phases before it are not done yet" in out
+    assert "ask the user whether to start it anyway" in out
+    assert gate.await_args.args[2] is False  # no override unless asked
+
+    ok = AsyncMock()
+    with patch.object(tools.phase_manager, "start", ok):
+        out = await tools.dispatch_tool_call(
+            _call("start_phase", phase_id=str(phase.id), override=True),
+            project_id,
+            SimpleNamespace(id=uuid.uuid4()),
+            db,
+            features=TEAM,
+            methodology="waterfall",
+        )
+    assert "OK: started phase 'Design'" in out and "chatbot.toast.phase_started" in out
+    assert ok.await_args.args[2] is True
 
 
 @pytest.mark.asyncio
@@ -393,3 +460,77 @@ def test_a_tool_round_saved_in_one_transaction_keeps_its_order():
     assert order.index("created_at") < order.index("CASE")
     # JSON null (no calls) must not count as a call
     assert "jsonb_typeof(ai_chat_messages.tool_calls)" in order
+
+
+@pytest.mark.asyncio
+async def test_a_waterfall_project_prompt_lists_its_phases():
+    from app.modules.ai import service as ai_service
+    from tests.test_ai_llm import _Stream
+
+    user = SimpleNamespace(id=uuid.uuid4())
+    project_id = uuid.uuid4()
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.get.return_value = SimpleNamespace(user_id=user.id, project_id=project_id)
+    row = MagicMock()
+    row.one_or_none.return_value = (
+        SimpleNamespace(name="Thesis", methodology="waterfall"),
+        SimpleNamespace(type="team", settings={}),
+    )
+    db.execute.return_value = row
+    redis_client = AsyncMock()
+    redis_client.get.return_value = json.dumps(
+        {
+            "total_tasks": 2,
+            "done_tasks": 1,
+            "overdue_tasks": 0,
+            "sprint_info": "No active sprint",
+            "task_lines": [],
+            "completion_pct": 50,
+        }
+    )
+    create = AsyncMock(return_value=_Stream([_chunk("ok", finish_reason="stop")]))
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    phases = [
+        {
+            "position": 0,
+            "name": "Requirements",
+            "status": "done",
+            "done_count": 2,
+            "task_count": 2,
+        },
+        {
+            "position": 1,
+            "name": "Design",
+            "status": "in_progress",
+            "done_count": 0,
+            "task_count": 3,
+        },
+    ]
+    with (
+        patch.object(llm, "is_configured", return_value=True),
+        patch.object(llm, "async_client", return_value=client),
+        patch.object(llm, "chat_model", return_value="m"),
+        patch("redis.asyncio.from_url", return_value=redis_client),
+        patch.object(ai_service, "get_chat_messages", AsyncMock(return_value=[])),
+        patch(
+            "app.modules.phases.manager.phase_manager.list_phases",
+            AsyncMock(return_value=phases),
+        ),
+    ):
+        async for _ in ai_service.chat_with_project(
+            db, project_id, uuid.uuid4(), "what next?", user, lang="en"
+        ):
+            pass
+    kwargs = create.await_args.kwargs
+    prompt = kwargs["messages"][0]["content"]
+    assert "Way of working: Waterfall" in prompt
+    assert (
+        "Phases: 1. Requirements (done, 2/2 done) -> 2. Design (in_progress, 0/3 done)"
+        in prompt
+    )
+    assert "5b. WATERFALL" in prompt and "phases" in prompt
+    names = {t["function"]["name"] for t in kwargs["tools"]}
+    assert tools.PHASE_TOOLS <= names and not (tools.SPRINT_TOOLS & names)

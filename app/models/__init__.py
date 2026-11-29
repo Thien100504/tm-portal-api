@@ -5,6 +5,7 @@ from .automation import AutomationRule, AutomationTimeTrigger
 from .base import Base
 from .epic import Epic
 from .notification import Notification
+from .phase import ProjectPhase
 from .pipeline import PipelineExecution
 from .project import Project, ProjectMember
 from .rbac import Permission, Role, RolePermission
@@ -28,6 +29,7 @@ __all__ = [
     "PipelineExecution",
     "Project",
     "ProjectMember",
+    "ProjectPhase",
     "Role",
     "RolePermission",
     "Sprint",
