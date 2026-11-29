@@ -123,7 +123,11 @@ async def chat_stream(
         ):
             yield chunk
 
-    return StreamingResponse(event_stream(), media_type="text/plain; charset=utf-8")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/plain; charset=utf-8",
+        headers=ai_service.STREAM_HEADERS,
+    )
 
 
 @router.patch("/ai-metrics/{metric_id}")

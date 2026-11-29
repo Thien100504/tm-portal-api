@@ -758,3 +758,21 @@ def test_task_options_turn_off_thinking_for_nemotron_only():
     )
     with patch.object(llm, "get_settings", return_value=other_provider):
         assert llm.task_options() == {}
+
+
+def test_chat_replies_are_streamed_unbuffered():
+    # nginx buffered (and gzipped) the text/plain stream until the model finished,
+    # so the chat looked stuck; this header turns that off per response
+    assert ai_service.STREAM_HEADERS["X-Accel-Buffering"] == "no"
+    from app.modules.ai import chat_router, router
+
+    for module in (chat_router, router):
+        assert "STREAM_HEADERS" in open(module.__file__, encoding="utf-8").read()
+
+
+@pytest.mark.asyncio
+async def test_the_assistant_does_not_reveal_its_model():
+    _, create, _, _ = await _run_chat([[_chunk("ok")]])
+    prompt = create.await_args_list[0].kwargs["messages"][0]["content"]
+    assert ai_service.IDENTITY_RULE in prompt
+    assert "never name or guess the underlying model" in prompt
