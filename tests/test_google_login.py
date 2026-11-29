@@ -13,7 +13,11 @@ from fastapi import HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.modules.auth import google
-from app.modules.auth.schemas import GoogleLoginRequest, MeResponse
+from app.modules.auth.schemas import (
+    GoogleCredential,
+    GoogleLoginRequest,
+    MeResponse,
+)
 
 auth_router = importlib.import_module("app.modules.auth.router")
 CLIENT_ID = "123-test.apps.googleusercontent.com"
@@ -163,11 +167,11 @@ class Env:
             ),
         ]
 
-    async def call(self):
+    async def call(self, mode="signin"):
         for p in self.patches:
             p.start()
         try:
-            body = GoogleLoginRequest(credential="x" * 40)
+            body = GoogleLoginRequest(credential="x" * 40, mode=mode)
             return await auth_router.google_login(body, db=self.db)
         finally:
             for p in self.patches:
@@ -178,38 +182,47 @@ def _claims(tokens):
     return jwt.decode(tokens["access_token"], options={"verify_signature": False})
 
 
+def _err(exc):
+    return exc.value.status_code, exc.value.detail
+
+
 @pytest.mark.asyncio
-async def test_linked_account_signs_in():
-    user = _user(google_sub="google-sub-1")
+@pytest.mark.parametrize("mode", ["signin", "signup"])
+async def test_linked_account_signs_in_in_either_mode(mode):
+    user = _user(google_sub="google-sub-1", avatar_url="https://example.com/me.png")
     env = Env(by_sub=user)
-    tokens = await env.call()
+    tokens = await env.call(mode)
     assert _claims(tokens)["sub"] == str(user.id)
     assert env.created is None
     env.db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_existing_email_account_is_linked():
-    user = _user()
-    env = Env(by_email=user)
-    tokens = await env.call()
-    assert _claims(tokens)["sub"] == str(user.id)
-    assert user.google_sub == "google-sub-1"
+async def test_linked_account_without_picture_takes_googles():
+    user = _user(google_sub="google-sub-1")
+    env = Env(by_sub=user)
+    await env.call()
     assert user.avatar_url == "https://lh3.googleusercontent.com/a/x"
     env.db.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_linking_keeps_own_avatar():
-    user = _user(avatar_url="https://example.com/me.png")
-    await Env(by_email=user).call()
-    assert user.avatar_url == "https://example.com/me.png"
+@pytest.mark.parametrize("by_email", [False, True])
+async def test_sign_in_needs_a_google_registered_account(by_email):
+    # also an email+password account with the same email: it must link first
+    user = _user() if by_email else None
+    env = Env(by_email=user)
+    with pytest.raises(HTTPException) as exc:
+        await env.call("signin")
+    assert _err(exc) == (404, "auth.google_not_registered")
+    assert env.created is None
+    assert user is None or user.google_sub is None
 
 
 @pytest.mark.asyncio
-async def test_new_account_is_created():
+async def test_sign_up_creates_the_account():
     env = Env()
-    tokens = await env.call()
+    tokens = await env.call("signup")
     assert tokens["token_type"] == "bearer"
     assert env.created == {
         "email": "lan@example.com",
@@ -220,46 +233,45 @@ async def test_new_account_is_created():
 
 
 @pytest.mark.asyncio
-async def test_new_account_without_name_uses_email():
+async def test_sign_up_without_name_uses_email():
     env = Env(ident=_ident(name=None, email="x@example.com"))
-    await env.call()
+    await env.call("signup")
     # "x" is too short for a name: the whole address is used
     assert env.created["full_name"] == "x@example.com"
 
 
 @pytest.mark.asyncio
-async def test_unverified_email_cannot_link_or_create():
-    env = Env(ident=_ident(email_verified=False), by_email=_user())
+async def test_sign_up_refused_when_the_email_has_an_account():
+    user = _user()
+    env = Env(by_email=user)
     with pytest.raises(HTTPException) as exc:
-        await env.call()
-    assert (exc.value.status_code, exc.value.detail) == (
-        400,
-        "auth.google_email_unverified",
-    )
+        await env.call("signup")
+    assert _err(exc) == (409, "auth.google_email_registered")
+    assert env.created is None
+    assert user.google_sub is None  # never linked silently
+
+
+@pytest.mark.asyncio
+async def test_sign_up_needs_a_verified_email():
+    env = Env(ident=_ident(email_verified=False))
+    with pytest.raises(HTTPException) as exc:
+        await env.call("signup")
+    assert _err(exc) == (400, "auth.google_email_unverified")
     assert env.created is None
 
 
 @pytest.mark.asyncio
-async def test_email_linked_to_another_google_account():
-    user = _user(google_sub="someone-else")
-    with pytest.raises(HTTPException) as exc:
-        await Env(by_email=user).call()
-    assert exc.value.status_code == 409
-    assert user.google_sub == "someone-else"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("found", ["by_sub", "by_email"])
-async def test_inactive_account_is_refused(found):
-    user = _user(
-        is_active=False, google_sub="google-sub-1" if found == "by_sub" else None
-    )
-    env = Env(**{found: user})
+async def test_inactive_linked_account_is_refused():
+    env = Env(by_sub=_user(is_active=False, google_sub="google-sub-1"))
     with pytest.raises(HTTPException) as exc:
         await env.call()
-    assert (exc.value.status_code, exc.value.detail) == (403, "auth.inactive_user")
-    # a deactivated account is not linked either
-    assert user.google_sub == ("google-sub-1" if found == "by_sub" else None)
+    assert _err(exc) == (403, "auth.inactive_user")
+
+
+def test_mode_defaults_to_signin_and_is_checked():
+    assert GoogleLoginRequest(credential="x" * 40).mode == "signin"
+    with pytest.raises(ValueError):
+        GoogleLoginRequest(credential="x" * 40, mode="link")
 
 
 @pytest.mark.asyncio
@@ -338,3 +350,95 @@ def test_me_response_tells_sign_in_methods():
     assert (me.has_password, me.google_linked) == (True, False)
     # the hash itself is never part of the response
     assert "password_hash" not in me.model_dump()
+
+
+# ── link / unlink from the profile ────────────────────────────────────
+
+users_router = importlib.import_module("app.modules.users.router")
+
+
+async def _link(user, ident=None, owner=None, error=None):
+    db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
+    verify = AsyncMock(return_value=ident or _ident(), side_effect=error)
+    patches = [
+        patch.object(auth_router.settings, "GOOGLE_CLIENT_ID", CLIENT_ID),
+        patch.object(auth_router.google, "verify_id_token", verify),
+        patch.object(
+            users_router.user_manager,
+            "get_by_google_sub",
+            AsyncMock(return_value=owner),
+        ),
+    ]
+    for p in patches:
+        p.start()
+    try:
+        body = GoogleCredential(credential="x" * 40)
+        return db, await users_router.link_google(body, db=db, current_user=user)
+    finally:
+        for p in patches:
+            p.stop()
+
+
+@pytest.mark.asyncio
+async def test_link_google_to_a_password_account():
+    user = _user()
+    db, out = await _link(user)
+    assert out is user and user.google_sub == "google-sub-1"
+    assert user.avatar_url == "https://lh3.googleusercontent.com/a/x"
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_link_keeps_own_avatar_and_allows_another_email():
+    user = _user(avatar_url="https://example.com/me.png")
+    await _link(user, ident=_ident(email="other@gmail.com", email_verified=False))
+    assert user.google_sub == "google-sub-1"
+    assert user.avatar_url == "https://example.com/me.png"
+
+
+@pytest.mark.asyncio
+async def test_link_same_google_again_is_a_no_op():
+    user = _user(google_sub="google-sub-1")
+    db, out = await _link(user)
+    assert out is user
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_sub, owned, detail",
+    [
+        ("another-sub", False, "auth.google_account_mismatch"),
+        (None, True, "auth.google_already_linked"),
+    ],
+)
+async def test_link_conflicts(user_sub, owned, detail):
+    user = _user(google_sub=user_sub)
+    with pytest.raises(HTTPException) as exc:
+        await _link(user, owner=_user() if owned else None)
+    assert _err(exc) == (409, detail)
+    assert user.google_sub == user_sub
+
+
+@pytest.mark.asyncio
+async def test_link_with_a_bad_token():
+    with pytest.raises(HTTPException) as exc:
+        await _link(_user(), error=google.GoogleTokenError())
+    assert _err(exc) == (401, "auth.google_invalid_token")
+
+
+@pytest.mark.asyncio
+async def test_unlink_google():
+    user = _user(google_sub="google-sub-1")
+    db = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
+    out = await users_router.unlink_google(db=db, current_user=user)
+    assert out is user and user.google_sub is None
+
+
+@pytest.mark.asyncio
+async def test_unlink_needs_a_password():
+    user = _user(google_sub="google-sub-1", password_hash=None)
+    with pytest.raises(HTTPException) as exc:
+        await users_router.unlink_google(db=MagicMock(), current_user=user)
+    assert _err(exc) == (400, "auth.google_unlink_needs_password")
+    assert user.google_sub == "google-sub-1"
