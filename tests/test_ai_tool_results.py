@@ -218,11 +218,10 @@ async def test_the_same_open_task_is_never_created_twice(allowed):
 
 
 @pytest.mark.asyncio
-async def test_a_personal_task_is_assigned_to_its_owner(allowed):
+async def test_a_personal_task_is_assigned_by_the_task_manager(allowed):
     user = SimpleNamespace(id=uuid.uuid4(), full_name="Kiet")
     db = _db()
-    # no duplicate; the user is a member of the project
-    db.scalar.side_effect = [None, user.id]
+    db.scalar.return_value = None  # no duplicate
     db.get.return_value = user
     created = SimpleNamespace(
         id=uuid.uuid4(),
@@ -238,13 +237,15 @@ async def test_a_personal_task_is_assigned_to_its_owner(allowed):
         patch.object(tools.task_events, "emit", AsyncMock()),
     ):
         out = await tools.dispatch_tool_call(
-            _call("create_task", title="Viết báo cáo"),
+            _call("create_task", title="Viết báo cáo", assignee="someone"),
             created.project_id,
             user,
             db,
             features=PERSONAL,
         )
-    assert create.await_args.args[1].assignee_id == user.id
+    # one person: no assignee is picked here (or taken from the model);
+    # task_manager.create_task gives the task to the workspace owner
+    assert create.await_args.args[1].assignee_id is None
     assert "OK: created task 'Viết báo cáo' (priority medium, assigned to Kiet)" in out
 
 

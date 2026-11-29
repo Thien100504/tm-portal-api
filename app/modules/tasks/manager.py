@@ -210,6 +210,10 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
 
         project = await db.get(Project, obj_in.project_id)
         workspace_id = project.workspace_id if project else None
+        if obj_in.assignee_id is None and workspace_id:
+            obj_in.assignee_id = await self._personal_owner(
+                db, workspace_id, obj_in.project_id
+            )
         await self._check_refs(
             db,
             obj_in.project_id,
@@ -241,6 +245,33 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
         db.add(task)
         await db.flush()
         return task
+
+    async def _personal_owner(
+        self, db: AsyncSession, workspace_id: uuid.UUID, project_id: uuid.UUID
+    ) -> uuid.UUID | None:
+        """
+        Who a new task in a personal workspace belongs to: its owner, the only
+        person there (members turned off). None anywhere else, or when the owner
+        is not a member of the project (the assignee check would refuse it).
+        """
+        from app.models.workspace import Workspace
+        from app.modules.workspaces.features import feature_on
+
+        workspace = await db.get(Workspace, workspace_id)
+        if (
+            workspace is None
+            or workspace.type != "personal"
+            or feature_on(workspace, "enable_members")
+        ):
+            return None
+        is_member = await db.scalar(
+            select(ProjectMember.user_id).where(
+                ProjectMember.project_id == project_id,
+                ProjectMember.user_id == workspace.owner_id,
+                ProjectMember.is_deleted.is_(False),
+            )
+        )
+        return workspace.owner_id if is_member else None
 
     async def update(
         self,
