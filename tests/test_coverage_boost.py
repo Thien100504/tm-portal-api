@@ -857,7 +857,8 @@ async def test_create_task_subtask_deadline_exceeded():
     mock_project = MagicMock()
     mock_project.workspace_id = uuid.uuid4()
 
-    results = [parent_task, mock_project, parent_task]
+    # parent, project, its workspace (a team one: no auto-assignee), parent again
+    results = [parent_task, mock_project, MagicMock(type="team"), parent_task]
     idx = [0]
 
     def get_side(model, id_val):
