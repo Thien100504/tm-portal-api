@@ -124,6 +124,12 @@ async def get_current_user(
     user = await db.get(User, user_id)
     if user is None:
         raise credentials_exception
+    if issued_before_password_change(payload, user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="auth.invalid_token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     if not user.is_active:
         raise HTTPException(
@@ -131,6 +137,16 @@ async def get_current_user(
         )
 
     return user
+
+
+def issued_before_password_change(payload: dict, user: User) -> bool:
+    """A token from before the last password reset no longer signs in: the reset
+    signs out every session (someone else may have known the old password)."""
+    changed = getattr(user, "password_changed_at", None)
+    iat = payload.get("iat")
+    if not changed or iat is None:
+        return False
+    return float(iat) < int(changed.timestamp())
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:

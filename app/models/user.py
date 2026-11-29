@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, String
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, UUIDMixin
@@ -22,6 +24,10 @@ class User(UUIDMixin, TimestampMixin, Base):
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     # Google's stable account id (the ID token's "sub"); set once the account
     # signs in with Google
+    # tokens issued before this moment are no longer accepted (password reset)
+    password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     google_sub: Mapped[str | None] = mapped_column(
         String, unique=True, index=True, nullable=True
     )

@@ -1,14 +1,15 @@
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
-from app.modules.auth import google, schemas, security
+from app.modules.auth import google, password_reset, schemas, security
 from app.modules.auth.dependencies import (
     blacklist_token,
+    issued_before_password_change,
     optional_oauth2_scheme,
     revoke_once,
 )
@@ -147,7 +148,10 @@ async def auth_providers():
     Sign-in methods this server offers, for the login page. The Google client ID
     is public (the browser hands it to Google), so no sign-in is needed.
     """
-    return {"google_client_id": settings.GOOGLE_CLIENT_ID or None}
+    return {
+        "google_client_id": settings.GOOGLE_CLIENT_ID or None,
+        "password_reset": await password_reset.email_enabled(),
+    }
 
 
 async def verify_google_credential(credential: str) -> google.GoogleIdentity:
@@ -218,6 +222,35 @@ async def google_login(
     return _issue_tokens(user)
 
 
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    body: schemas.ForgotPasswordRequest, background_tasks: BackgroundTasks
+):
+    """
+    Email a link to choose a new password (valid PASSWORD_RESET_MINUTES, single
+    use). The answer is the same whether or not the email has an account, and the
+    work happens after it, so nothing reveals which emails are registered.
+    """
+    if not await password_reset.email_enabled():
+        raise HTTPException(status_code=404, detail="auth.password_reset_disabled")
+    background_tasks.add_task(password_reset.request_reset, body.email, body.lang)
+    return {"detail": "auth.reset_requested"}
+
+
+@router.post("/reset-password")
+async def reset_password(
+    body: schemas.ResetPasswordRequest, db: AsyncSession = Depends(get_db)
+):
+    """Set a new password with the token from the email; every existing session
+    of the account is signed out."""
+    user_id = await password_reset.consume_token(body.token)
+    user = await db.get(User, user_id) if user_id else None
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=400, detail="auth.reset_token_invalid")
+    await password_reset.set_new_password(db, user, body.password)
+    return {"detail": "auth.password_reset_done"}
+
+
 @router.post("/refresh", response_model=schemas.TokenResponse)
 async def refresh_token(
     request: schemas.RefreshTokenRequest, db: AsyncSession = Depends(get_db)
@@ -262,6 +295,10 @@ async def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="auth.user_inactive",
+        )
+    if issued_before_password_change(payload, user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="auth.invalid_token"
         )
 
     # Token rotation: a refresh token works once. Revoking it is atomic, so two

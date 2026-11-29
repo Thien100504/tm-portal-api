@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -183,6 +184,8 @@ class AdminManager:
             )
 
         user.password_hash = get_password_hash(new_password)
+        # an admin reset signs out the account's sessions, like a reset by email
+        user.password_changed_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(user)
         return user
