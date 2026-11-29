@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
-from app.modules.auth import schemas, security
+from app.modules.auth import google, schemas, security
 from app.modules.auth.dependencies import (
     blacklist_token,
     optional_oauth2_scheme,
@@ -16,6 +16,15 @@ from app.modules.auth.manager import user_manager
 
 router = APIRouter()
 settings = get_settings()
+
+
+def _issue_tokens(user: User) -> dict:
+    return {
+        "access_token": security.create_access_token(user.id),
+        "refresh_token": security.create_refresh_token(user.id),
+        "token_type": "bearer",
+        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    }
 
 
 @router.post(
@@ -68,7 +77,12 @@ async def login(
         pass  # fail-open: if Redis is down, sign-in still works
 
     user = await user_manager.get_by_email(db, email=email)
-    if not user or not security.verify_password(form_data.password, user.password_hash):
+    # an account made through Google has no password until it sets one
+    if (
+        not user
+        or not user.password_hash
+        or not security.verify_password(form_data.password, user.password_hash)
+    ):
         # ── Count the failed sign-in ─────────────────────────────────────
         try:
             r = aioredis.from_url(settings.REDIS_URL)
@@ -99,12 +113,81 @@ async def login(
     except Exception:
         pass  # fail-open
 
-    return {
-        "access_token": security.create_access_token(user.id),
-        "refresh_token": security.create_refresh_token(user.id),
-        "token_type": "bearer",
-        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    }
+    return _issue_tokens(user)
+
+
+@router.get("/providers", response_model=schemas.AuthProvidersResponse)
+async def auth_providers():
+    """
+    Sign-in methods this server offers, for the login page. The Google client ID
+    is public (the browser hands it to Google), so no sign-in is needed.
+    """
+    return {"google_client_id": settings.GOOGLE_CLIENT_ID or None}
+
+
+@router.post("/google", response_model=schemas.TokenResponse)
+async def google_login(
+    body: schemas.GoogleLoginRequest, db: AsyncSession = Depends(get_db)
+):
+    """
+    Sign in with a Google ID token (from Google Identity Services on the web page).
+
+    - An account already linked to this Google account signs in.
+    - Otherwise an account with the same email is linked to it, but only when
+      Google has verified that the email belongs to this Google account.
+    - Otherwise a new account (with its Personal Workspace) is created; it has
+      no password until the user sets one on the profile page.
+    """
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(status_code=404, detail="auth.google_disabled")
+    try:
+        ident = await google.verify_id_token(body.credential, settings.GOOGLE_CLIENT_ID)
+    except google.GoogleUnavailableError:
+        raise HTTPException(status_code=503, detail="auth.google_unavailable")
+    except google.GoogleTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="auth.google_invalid_token"
+        )
+
+    user = await user_manager.get_by_google_sub(db, ident.sub)
+    if user is None:
+        # linking or creating by email needs proof that the email is theirs
+        if not ident.email_verified:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="auth.google_email_unverified",
+            )
+        user = await user_manager.get_by_email_ci(db, ident.email)
+        if user is not None:
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="auth.inactive_user"
+                )
+            if user.google_sub:
+                # the email's account is already linked to another Google account
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="auth.google_account_mismatch",
+                )
+            user.google_sub = ident.sub
+            if not user.avatar_url and ident.picture:
+                user.avatar_url = ident.picture
+            await db.commit()
+        else:
+            name = (ident.name or ident.email.split("@")[0]).strip()[:100]
+            user = await user_manager.create_from_google(
+                db,
+                email=ident.email,
+                full_name=name if len(name) >= 2 else ident.email[:100],
+                google_sub=ident.sub,
+                avatar_url=ident.picture,
+            )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="auth.inactive_user"
+        )
+    return _issue_tokens(user)
 
 
 @router.post("/refresh", response_model=schemas.TokenResponse)
@@ -160,12 +243,7 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="auth.invalid_token",
         )
-    return {
-        "access_token": security.create_access_token(user.id),
-        "refresh_token": security.create_refresh_token(user.id),
-        "token_type": "bearer",
-        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    }
+    return _issue_tokens(user)
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
