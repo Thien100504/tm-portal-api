@@ -386,6 +386,7 @@ async def test_a_workspace_task_goes_through_the_project_assistant_tool():
 @pytest.mark.asyncio
 async def test_project_stats_put_the_most_overdue_project_first():
     shop, blog = _project("Shop"), _project("Blog")
+    shop.methodology = "scrum"  # only Scrum projects run on sprints
     db = AsyncMock()
     counts, sprints = MagicMock(), MagicMock()
     counts.all.return_value = [(shop.id, 10, 9, 0), (blog.id, 5, 1, 3)]
@@ -396,8 +397,10 @@ async def test_project_stats_put_the_most_overdue_project_first():
 
     assert [s["name"] for s in stats] == ["Blog", "Shop"]
     assert workspace_chat._stat_line(stats[1]) == (
-        "- Shop (kanban): 10 tasks, 9 done (90%), 0 overdue, active sprint: Sprint 4"
+        "- Shop (scrum): 10 tasks, 9 done (90%), 0 overdue, active sprint: Sprint 4"
     )
+    # a Kanban project has no sprint to mention
+    assert workspace_chat._stat_line(stats[0]).endswith("3 overdue")
 
 
 @pytest.mark.asyncio
@@ -441,10 +444,8 @@ async def test_workspace_chat_prompts_with_the_projects_and_streams_the_reply():
         "NOW: " in captured["prompt"] and "Asia/Tokyo (UTC+09:00)" in captured["prompt"]
     )
     assert 'workspace "Team A"' in captured["prompt"]
-    assert (
-        "- Blog (kanban): 5 tasks, 1 done (20%), 3 overdue, active sprint: none"
-        in captured["prompt"]
-    )
+    # a Kanban project: no sprint mentioned
+    assert "- Blog (kanban): 5 tasks, 1 done (20%), 3 overdue\n" in captured["prompt"]
     assert "never tell them to open the workspace chat" in captured["prompt"]
     assert "UNTRUSTED DATA" in captured["prompt"]
     assert workspace_chat.PRODUCT_GUIDE in captured["prompt"]

@@ -7,7 +7,8 @@ router). This worker used to consume the published task events and run those
 rules a second time, and unblocked dependent tasks once per notified person,
 so it no longer consumes events. Its job is what no event can trigger: every
 SCAN_INTERVAL seconds it fires task.due_soon / task.overdue / task.stale and
-sends deadline reminders (app/modules/automation/time_triggers.py).
+sends deadline reminders (app/modules/automation/time_triggers.py), and deletes
+for good the projects left in the trash for TRASH_DAYS days.
 
 This worker runs as a separate process.
 """
@@ -23,6 +24,7 @@ from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.logging_config import setup_logging
 from app.modules.automation.time_triggers import scan_time_triggers
+from app.modules.projects.manager import TRASH_DAYS, project_manager
 
 setup_logging(service_name="automation_worker", level="INFO")
 logger = logging.getLogger("automation_worker")
@@ -51,7 +53,15 @@ def _delete_legacy_queue() -> None:
 
 async def scan_once() -> dict[str, int]:
     async with AsyncSessionLocal() as db:
-        return await scan_time_triggers(db)
+        fired = await scan_time_triggers(db)
+    # projects in the trash for more than TRASH_DAYS days are deleted for good
+    async with AsyncSessionLocal() as db:
+        purged = await project_manager.purge_expired_trash(db)
+    if purged:
+        logger.info(
+            "🗑️ Deleted %s project(s) left in the trash for %s days", purged, TRASH_DAYS
+        )
+    return fired
 
 
 async def run() -> None:
