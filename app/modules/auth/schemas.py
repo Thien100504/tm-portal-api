@@ -68,6 +68,23 @@ class GoogleLoginRequest(GoogleCredential):
 class AuthProvidersResponse(BaseModel):
     # None when Google sign-in is off on this server
     google_client_id: str | None = None
+    # whether "forgot password" can email a link (PUBLIC_APP_URL and SMTP set)
+    password_reset: bool = False
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+    lang: Literal["vi", "en"] = "vi"
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=200)
+    password: str = Field(..., min_length=8)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        return check_password_strength(v)
 
 
 class RefreshTokenRequest(BaseModel):

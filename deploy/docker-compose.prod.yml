@@ -19,6 +19,7 @@ x-app-env: &app-env
   ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
   ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
   NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
@@ -177,6 +178,9 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # sender address: with Gmail it must be the SMTP_USER account
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@taskmanager.local}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-TaskManager}
       ENVIRONMENT: production
     depends_on:
       <<: *depends-infra
