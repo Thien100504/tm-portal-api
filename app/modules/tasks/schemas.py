@@ -26,6 +26,7 @@ class TaskBase(BaseModel):
     story_points: int | None = Field(None, ge=0)
     auto_start: bool = False
     epic_id: UUID | None = None
+    phase_id: UUID | None = None  # Waterfall phase
 
     @field_validator("deadline")
     @classmethod
@@ -81,6 +82,7 @@ class TaskUpdate(BaseModel):
     position: int | None = None
     sprint_id: UUID | None = None
     epic_id: UUID | None = None
+    phase_id: UUID | None = None
     # a task id attaches the task under that parent, null detaches it
     parent_task_id: UUID | None = None
     auto_start: bool | None = None

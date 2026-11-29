@@ -342,7 +342,7 @@ async def test_project_stats_put_the_most_overdue_project_first():
 
     assert [s["name"] for s in stats] == ["Blog", "Shop"]
     assert workspace_chat._stat_line(stats[1]) == (
-        "- Shop: 10 tasks, 9 done (90%), 0 overdue, active sprint: Sprint 4"
+        "- Shop (kanban): 10 tasks, 9 done (90%), 0 overdue, active sprint: Sprint 4"
     )
 
 
@@ -384,7 +384,7 @@ async def test_workspace_chat_prompts_with_the_projects_and_streams_the_reply():
     assert out == ["Blog is behind."]
     assert 'workspace "Team A"' in captured["prompt"]
     assert (
-        "- Blog: 5 tasks, 1 done (20%), 3 overdue, active sprint: none"
+        "- Blog (kanban): 5 tasks, 1 done (20%), 3 overdue, active sprint: none"
         in captured["prompt"]
     )
     assert "never tell them to open the workspace chat" in captured["prompt"]
@@ -522,3 +522,17 @@ async def test_bad_project_details_are_reported(args):
         )
     assert out.startswith("Error: invalid project details")
     create.assert_not_awaited()
+
+
+def test_a_waterfall_project_line_has_no_sprint():
+    line = workspace_chat._stat_line(
+        {
+            "name": "Thesis",
+            "total": 4,
+            "done": 1,
+            "overdue": 0,
+            "sprint": None,
+            "methodology": "waterfall",
+        }
+    )
+    assert line == "- Thesis (waterfall): 4 tasks, 1 done (25%), 0 overdue"

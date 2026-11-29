@@ -590,6 +590,9 @@ def test_the_product_guide_covers_the_main_screens():
         "Roadmap",
         "Automation",
         "Workspace Settings",
+        "Waterfall",
+        "Way of working",
+        "Personal workspace",
         "Ctrl+J",
     ):
         assert screen in guide

@@ -25,6 +25,7 @@ def _task(**kw):
         "deadline": None,
         "sprint_id": None,
         "epic_id": None,
+        "phase_id": None,
     }
     data.update(kw)
     return SimpleNamespace(**data)

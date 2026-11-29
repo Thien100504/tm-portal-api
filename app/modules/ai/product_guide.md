@@ -9,11 +9,24 @@ described here, say TaskManager does not have it (do not invent screens such as
 - **Workspace**: the top level. A personal workspace is just for you (no invites);
   a team workspace has members. Switch workspace from the selector at the top of
   the left sidebar. Every project belongs to a workspace.
-- **Project**: holds tasks, sprints, epics and automation rules. Left sidebar →
-  Projects → "Create new project" (name, description, start/end dates, optional
-  Telegram group chat ID for notifications via the bot @TM_1005_BOT).
-- Inside a project the left sidebar shows: Overview, Kanban, Sprints, Timeline,
-  Roadmap, Automation, Settings.
+- **Personal workspace**: the features that need a team are off (members, sprints,
+  epics/roadmap, automation, story points, workload, time tracking), and every
+  task is assigned to you automatically, so there is no assignee to pick. To work
+  with others, use a team workspace.
+- **Features**: in a team workspace, Workspace Settings → Features turns features
+  on or off for every project of the workspace; menus of a feature that is off
+  are hidden.
+- **Project**: holds tasks, sprints or phases, epics and automation rules. Left
+  sidebar → Projects → "Create new project" (name, description, way of working,
+  start/end dates, optional Telegram group chat ID for notifications via the bot
+  @TM_1005_BOT).
+- **Way of working** (chosen when creating the project, changed later with "Edit
+  project"): Kanban (a board), Scrum (sprints; only where the workspace uses
+  sprints, so not in a personal workspace) or Waterfall (phases one after another).
+- Inside a project the left sidebar shows: Overview, Kanban, then Sprints and
+  Timeline (Kanban/Scrum projects with sprints on) or Waterfall (Waterfall
+  projects), Roadmap, Automation, Settings. Items of features that are off are
+  hidden.
 
 ## Roles and permissions
 - "Workspace Settings" is an item in the left sidebar (under System). Workspace Settings → Members: invite people by email, change their role, remove
@@ -35,8 +48,11 @@ described here, say TaskManager does not have it (do not invent screens such as
   dependency..."; a task with an unfinished dependency is Blocked) and Auto-start
   (moves to In Progress when its dependencies are done).
 - A parent task can only be Done when all its sub-tasks are Done.
-- Kanban: drag cards between columns to change status; switch between Board, List
-  and Calendar views; Filter by assignee, priority, type, search.
+- Kanban: drag cards between columns to change status; tick several cards to
+  drag them together (or delete them) at once; switch between Board, List and
+  Calendar views; Filter by assignee (team workspaces), priority, type, search.
+- A task can be refused a move (for example a parent with unfinished sub-tasks,
+  or a task blocked by its dependencies); the card goes back and a message says why.
 - AI in a task: "AI Breakdown" splits it into 3-5 sub-tasks (Keep or Undo, or
   "Regenerate (AI)"); AI estimate suggests story points (Agree / Not accurate).
 
@@ -56,6 +72,23 @@ described here, say TaskManager does not have it (do not invent screens such as
   tasks move out. "Reopen" is only possible for the most recently started sprint.
 - Timeline: sprints and task deadlines on a time axis.
 
+## Waterfall (phases)
+- For projects whose way of working is Waterfall: left sidebar → Waterfall (or the
+  "Waterfall" button on the Kanban toolbar).
+- No phases yet: "Use the standard phases" creates Requirements, Design, Build,
+  Testing and Release back to back from a start date (days per phase can be
+  chosen), or "Add phase" adds them one by one (name, dates, description).
+- The page is a Gantt chart: each phase is a bar over its dates, filled with its
+  progress (tasks done / tasks); its tasks are listed under it with their
+  deadline as a diamond (red when overdue). A red line marks today.
+- Project managers: start, complete or reopen a phase; move it up or down; edit
+  or delete it (its tasks stay in the project without a phase).
+- The gate: a phase starts only when the phases before it are done, and completes
+  only when its tasks are done. When that is not the case a dialog explains it,
+  and a project manager can choose "Start anyway" / "Complete anyway".
+- Put a task in a phase with "Add task" under the phase, or with the Phase field
+  in the create-task form and in the task details. Sub-tasks follow their parent.
+
 ## Automation (project)
 - Automation → Suggested Templates or "Create New Rule": IF a condition THEN an
   action. Turn rules on or off; duplicate rules are refused.
@@ -72,6 +105,9 @@ described here, say TaskManager does not have it (do not invent screens such as
   blocked tasks, team workload; "My Day" view.
 - Reports: personal productivity and project health; export to PDF.
 - Notifications page: assignments, status changes and deadlines; updates arrive live.
+- Deadline reminders: the assignee is reminded once when a task is due within 24
+  hours and once when it becomes overdue (in the app, and by email when the server
+  has email set up).
 
 ## Other
 - Search box in the left sidebar finds projects and tasks.
@@ -83,6 +119,8 @@ described here, say TaskManager does not have it (do not invent screens such as
 - AI assistant: the robot button in the topbar or Ctrl+J opens the sidebar.
   The scope picker at the top of the sidebar chooses who you talk to:
   "Whole workspace" (questions across all projects; can create projects) or one
-  project (can also create, update and delete its tasks, manage its sprints and
-  automation rules). Always within the user's own permissions. Conversations can
-  be renamed and deleted.
+  project. In a project it can create and update tasks (assignee, epic, phase),
+  manage sprints or Waterfall phases, epics and automation rules, depending on what
+  the workspace and project use. Deleting always shows a card where you confirm.
+  Always within the user's own permissions; it says plainly when something could
+  not be done and why. Conversations can be renamed and deleted.

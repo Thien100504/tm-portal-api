@@ -81,6 +81,10 @@ class Task(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
     epic_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("epics.id", ondelete="SET NULL"), nullable=True
     )
+    # the Waterfall phase the task belongs to
+    phase_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_phases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True
     )
