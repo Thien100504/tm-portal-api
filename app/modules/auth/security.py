@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 
 from app.config import get_settings
@@ -67,5 +67,6 @@ def decode_token(token: str) -> dict[str, Any]:
             token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
         )
         return decoded_token
-    except JWTError:
+    # bad signature, expired, malformed, wrong algorithm...
+    except jwt.PyJWTError:
         return {}
