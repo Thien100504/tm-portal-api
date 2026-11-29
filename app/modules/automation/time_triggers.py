@@ -57,7 +57,8 @@ REMINDERS = {
 
 
 def _open_tasks():
-    """Tasks that can still be due: not done, not deleted, in a live project."""
+    """Tasks that can still be due: not done, not deleted, in a live project
+    (an archived project is read-only: no reminders, no automation)."""
     return (
         select(Task)
         .join(Project, Project.id == Task.project_id)
@@ -65,6 +66,7 @@ def _open_tasks():
             Task.status != "done",
             Task.is_deleted.is_(False),
             Project.is_deleted.is_(False),
+            Project.status != "archived",
         )
     )
 

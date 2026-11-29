@@ -1163,7 +1163,7 @@ You have access to project data and help users manage their work more effectivel
 
 CURRENT PROJECT DATA:
 - Project name: {project.name}
-- Type: {"Personal workspace (one person)" if is_personal else "Team workspace"}
+- Type: {"Personal workspace (one person)" if is_personal else "Team workspace"}{chr(10) + "- ARCHIVED: this project can only be viewed. Do not try to change anything; say a project manager can restore it from the Projects page (Archived tab)." if getattr(project, "status", None) == "archived" else ""}
 - Not used in this workspace: {", ".join(features_off) if features_off else "nothing (every feature is on)"}
 - Way of working: {methodology.capitalize()}{" (phases run one after another; sprints are not used)" if waterfall else ""}
 - Total tasks: {total_tasks} | Done: {done_tasks} ({completion_pct}%) | Overdue: {overdue_tasks}
@@ -1208,6 +1208,7 @@ COMMUNICATION INSTRUCTIONS:
             session_id=session_id,
             features=features,
             methodology=methodology,
+            archived=getattr(project, "status", None) == "archived",
         )
 
     async for piece in run_chat(

@@ -13,6 +13,10 @@ from app.models.workspace import Workspace, WorkspaceMember
 from app.modules.projects.schemas import ProjectCreate, ProjectUpdate
 
 
+# Days a deleted project stays in the trash before it is deleted for good
+TRASH_DAYS = 30
+
+
 class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
     async def get_projects_for_user(
         self,
@@ -176,6 +180,63 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
             or not (role.is_system_default or role.workspace_id == workspace_id)
         ):
             raise HTTPException(status_code=400, detail="project.invalid_role")
+
+    async def trashed_for_user(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        workspace_id: uuid.UUID | None = None,
+    ) -> list[Project]:
+        """Projects in the trash that this user may restore or delete for good:
+        their own, or any in a workspace they administer. Newest first."""
+        from datetime import datetime, timedelta
+
+        from app.modules.rbac.manager import rbac_manager
+
+        since = datetime.now(UTC) - timedelta(days=TRASH_DAYS)
+        query = select(Project).where(
+            Project.is_deleted.is_(True), Project.deleted_at >= since
+        )
+        if workspace_id:
+            query = query.where(Project.workspace_id == workspace_id)
+        projects = (
+            (await db.execute(query.order_by(Project.deleted_at.desc())))
+            .scalars()
+            .all()
+        )
+        admin_of: dict[uuid.UUID, bool] = {}
+        allowed = []
+        for p in projects:
+            if p.owner_id == user_id:
+                allowed.append(p)
+                continue
+            if p.workspace_id is None:
+                continue
+            if p.workspace_id not in admin_of:
+                admin_of[
+                    p.workspace_id
+                ] = await rbac_manager._check_workspace_admin_access(
+                    db, user_id, p.workspace_id
+                )
+            if admin_of[p.workspace_id]:
+                allowed.append(p)
+        return allowed
+
+    async def purge_expired_trash(self, db: AsyncSession) -> int:
+        """Delete for good the projects that have been in the trash TRASH_DAYS
+        days. The database removes their tasks, sprints, phases... (ON DELETE CASCADE)."""
+        from datetime import datetime, timedelta
+
+        from sqlalchemy import delete
+
+        cutoff = datetime.now(UTC) - timedelta(days=TRASH_DAYS)
+        result = await db.execute(
+            delete(Project).where(
+                Project.is_deleted.is_(True), Project.deleted_at < cutoff
+            )
+        )
+        await db.commit()
+        return result.rowcount or 0
 
     async def soft_delete(
         self, db: AsyncSession, project: Project, user_id: uuid.UUID

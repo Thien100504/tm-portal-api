@@ -417,6 +417,7 @@ REASONS = {
     "task.error_invalid_epic": "that epic does not belong to this project",
     "task.error_invalid_sprint": "that sprint does not belong to this project",
     "sprint.error_already_active": "another sprint is already active; complete it first",
+    "project.archived": "this project is archived: it can only be viewed; a project manager can restore it",
     "sprint.error_not_in_planning": "only a sprint that has not started can be started",
     "sprint.error_not_active": "only the active sprint can be completed",
     "sprint.error_invalid_target_sprint": "the sprint to move unfinished tasks to is not valid",
@@ -557,6 +558,9 @@ async def execute_pending(db: AsyncSession, action: dict, user: User) -> dict:
     project_id = uuid.UUID(action["project_id"])
     kind = action["kind"]
     required = "task.delete" if kind == "delete_tasks" else "project.settings"
+    project = await db.get(Project, project_id)
+    if project is not None and getattr(project, "status", None) == "archived":
+        raise HTTPException(status_code=409, detail="project.archived")
     if not await rbac_manager.check_permission(
         db, user.id, required, project_id=project_id
     ):
@@ -711,6 +715,7 @@ async def dispatch_tool_call(
     session_id: uuid.UUID | None = None,
     features: dict[str, bool] | None = None,
     methodology: str | None = None,
+    archived: bool = False,
 ) -> str:
     try:
         if hasattr(tool_call, "function"):
@@ -753,6 +758,13 @@ async def dispatch_tool_call(
     required = TOOL_PERMISSIONS.get(name)
     if required:
         from app.modules.rbac.manager import rbac_manager
+
+        # an archived project can only be viewed
+        if archived:
+            return _failed(
+                "this project is archived: it can only be viewed; a project manager can restore it from the Projects page (Archived tab)",
+                reason_key="project.archived",
+            )
 
         allowed = await rbac_manager.check_permission(
             db, current_user.id, required, project_id=project_id

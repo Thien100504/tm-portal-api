@@ -38,6 +38,17 @@ described here, say TaskManager does not have it (do not invent screens such as
 - What someone can do in a project comes from their role; buttons they cannot use
   are hidden. The AI assistant acts with the user's own permissions.
 
+## Archive, trash and deleting projects
+- Projects page: tabs "Active", "Archived" and "Trash"; the "⋮" menu on a
+  project card has Archive / Restore and Move to trash.
+- Archive (owner or Project Manager): the project can only be viewed (no new
+  tasks, edits, sprints or comments), and is left out of the dashboard,
+  reminders and the workspace assistant. "Restore" brings it back.
+- Move to trash (the owner or a workspace admin): it disappears from the lists;
+  in the Trash tab it can be restored for 30 days, after which it is deleted
+  for good automatically. "Delete permanently" there (type the project's name
+  to confirm) removes it with all its tasks at once; this cannot be undone.
+
 ## Tasks
 - Types: Story, Task, Bug. Statuses: To Do, In Progress, In Review, Done.
   Priority: high / medium / low. Optional: assignee, deadline, story points,

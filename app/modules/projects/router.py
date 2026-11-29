@@ -10,7 +10,8 @@ from app.models.workspace import Workspace
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
-from app.modules.projects.manager import project_manager
+from app.models.project import Project
+from app.modules.projects.manager import TRASH_DAYS, project_manager
 from app.modules.projects.schemas import (
     ProjectCreate,
     ProjectMemberCreate,
@@ -18,6 +19,7 @@ from app.modules.projects.schemas import (
     ProjectMemberUpdate,
     ProjectResponse,
     ProjectUpdate,
+    TrashedProjectResponse,
 )
 from app.modules.rbac.manager import rbac_manager
 
@@ -34,6 +36,41 @@ async def get_projects(
     return await project_manager.get_projects_for_user(
         db, current_user.id, workspace_id
     )
+
+
+@router.get("/trash", response_model=list[TrashedProjectResponse])
+async def get_trash(
+    workspace_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Deleted projects the user can restore or delete for good (their own, or
+    in a workspace they administer). Each is deleted for good TRASH_DAYS days
+    after it was deleted."""
+    from datetime import timedelta
+
+    from app.models.user import User as UserModel
+
+    projects = await project_manager.trashed_for_user(db, current_user.id, workspace_id)
+    names: dict = {}
+    out = []
+    for p in projects:
+        if p.deleted_by and p.deleted_by not in names:
+            who = await db.get(UserModel, p.deleted_by)
+            names[p.deleted_by] = who.full_name if who else None
+        out.append(
+            TrashedProjectResponse(
+                id=p.id,
+                name=p.name,
+                description=p.description,
+                workspace_id=p.workspace_id,
+                methodology=p.methodology,
+                deleted_at=p.deleted_at,
+                purge_at=p.deleted_at + timedelta(days=TRASH_DAYS),
+                deleted_by_name=names.get(p.deleted_by),
+            )
+        )
+    return out
 
 
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
@@ -100,7 +137,8 @@ async def delete_project(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Delete (soft) a project. The owner or a workspace admin only."""
+    """Move a project to the trash (soft delete): restorable for TRASH_DAYS days,
+    then deleted for good. The owner or a workspace admin only."""
     project = await get_project_access(project_id, db, current_user)
 
     if project.owner_id != current_user.id:
@@ -114,6 +152,85 @@ async def delete_project(
             raise HTTPException(status_code=403, detail="project.owner_only")
 
     await project_manager.soft_delete(db, project, current_user.id)
+
+
+async def _trashed_project(db: AsyncSession, project_id: uuid.UUID, user: User):
+    """A project in the trash that this user may restore or delete for good."""
+    project = await db.get(Project, project_id)
+    if not project or not project.is_deleted:
+        raise HTTPException(status_code=404, detail="project.not_in_trash")
+    if project.owner_id != user.id and not (
+        project.workspace_id
+        and await rbac_manager._check_workspace_admin_access(
+            db, user.id, project.workspace_id
+        )
+    ):
+        raise HTTPException(status_code=403, detail="project.owner_only")
+    return project
+
+
+@router.post("/{project_id}/restore", status_code=status.HTTP_204_NO_CONTENT)
+async def restore_project(
+    project_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Take a project out of the trash. The owner or a workspace admin only."""
+    project = await _trashed_project(db, project_id, current_user)
+    project.is_deleted = False
+    project.deleted_at = None
+    project.deleted_by = None
+    await db.commit()
+
+
+@router.delete("/{project_id}/permanent", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_project_forever(
+    project_id: uuid.UUID,
+    confirm: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Delete a project in the trash for good, with its tasks, comments, sprints,
+    phases, epics, automation rules and AI chats (the database cascades).
+    `confirm` must be the project's name. Cannot be undone.
+    """
+    from sqlalchemy import delete
+
+    project = await _trashed_project(db, project_id, current_user)
+    if confirm.strip().casefold() != project.name.strip().casefold():
+        raise HTTPException(status_code=400, detail="project.confirm_name_mismatch")
+    await db.execute(delete(Project).where(Project.id == project.id))
+    await db.commit()
+
+
+@router.post("/{project_id}/archive", response_model=ProjectResponse)
+async def archive_project(
+    project_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Archive a project: it can only be viewed until it is restored, and is left
+    out of the dashboard, reminders and the workspace assistant. Owner or PM."""
+    project = await get_project_pm_access(
+        project_id, db, current_user, allow_archived=True
+    )
+    return await project_manager.update(
+        db, db_obj=project, obj_in={"status": "archived"}
+    )
+
+
+@router.post("/{project_id}/unarchive", response_model=ProjectResponse)
+async def unarchive_project(
+    project_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Bring an archived project back to active. Owner or PM."""
+    project = await get_project_pm_access(
+        project_id, db, current_user, allow_archived=True
+    )
+    return await project_manager.update(db, db_obj=project, obj_in={"status": "active"})
 
 
 @router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
