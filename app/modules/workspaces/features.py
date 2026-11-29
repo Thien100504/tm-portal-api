@@ -70,3 +70,45 @@ def require_feature(feature_key: str):
         return True
 
     return feature_checker
+
+
+# A personal workspace is for one person: features that need a team stay off
+# unless the workspace stores otherwise (same rule as the UI's isFeatureOn).
+PERSONAL_OFF = frozenset(
+    {
+        "enable_members",
+        "enable_sprint",
+        "enable_epics",
+        "enable_story_points",
+        "enable_workload",
+        "enable_automation",
+        "enable_time_tracking",
+    }
+)
+FEATURES = (
+    "enable_members",
+    "enable_sprint",
+    "enable_epics",
+    "enable_story_points",
+    "enable_workload",
+    "enable_automation",
+    "enable_ai",
+    "enable_time_tracking",
+    "enable_calendar",
+    "enable_list_view",
+    "enable_reports",
+)
+
+
+def feature_on(workspace: Workspace | None, key: str) -> bool:
+    """Whether a workspace uses a feature (no workspace: everything on)."""
+    if workspace is None:
+        return True
+    value = (getattr(workspace, "settings", None) or {}).get(key)
+    if value is not None:
+        return value is not False
+    return not (getattr(workspace, "type", None) == "personal" and key in PERSONAL_OFF)
+
+
+def workspace_features(workspace: Workspace | None) -> dict[str, bool]:
+    return {key: feature_on(workspace, key) for key in FEATURES}

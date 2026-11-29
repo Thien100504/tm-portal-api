@@ -133,3 +133,29 @@ class AIChatMessage(UUIDMixin, Base):
     session: Mapped[AIChatSession] = relationship(
         "AIChatSession", back_populates="messages"
     )
+
+
+def chat_message_order(descending: bool = False) -> tuple:
+    """
+    Order of a chat's messages. A tool round (the assistant's call and the tool
+    results) is saved in one transaction, so its rows share created_at, and
+    sorting on it alone returned them in any order: a result before its call
+    made the history loader drop the whole round, and the model no longer saw
+    what it had already done (it re-created tasks and reported wrong results).
+    """
+    from sqlalchemy import case
+
+    rank = case(
+        (AIChatMessage.role == "user", 0),
+        # a message without calls stores JSON null, not SQL NULL: check for a list
+        (
+            (AIChatMessage.role == "assistant")
+            & (func.jsonb_typeof(AIChatMessage.tool_calls) == "array"),
+            1,
+        ),
+        (AIChatMessage.role == "tool", 2),
+        else_=3,
+    )
+    if descending:
+        return (AIChatMessage.created_at.desc(), rank.desc())
+    return (AIChatMessage.created_at.asc(), rank.asc())
