@@ -113,3 +113,118 @@ async def test_status_override_needs_project_settings(is_pm, allowed):
                 )
             assert exc.value.detail == "auth.only_pm_override"
             move.assert_not_awaited()
+
+
+# ── bulk status change (Kanban multi-select drag) ──────────────────────
+
+
+def test_bulk_status_checks_the_task_permission():
+    src = inspect.getsource(tasks_router.bulk_update_task_status)
+    assert 'require_project_permission("task.update")' in src
+
+
+def _bulk_db():
+    db = MagicMock()
+    db.rollback = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+async def test_bulk_status_moves_what_it_can_and_reports_the_rest():
+    ok, refused, forbidden = _task(), _task(), _task()
+    missing = uuid.uuid4()
+    tasks = {t.id: t for t in (ok, refused, forbidden)}
+
+    async def permission(project_id, db, user):
+        if project_id == forbidden.project_id:
+            raise FORBIDDEN
+
+    async def change(db, bg, task, status, override, user):
+        if task is refused:
+            raise HTTPException(status_code=400, detail="task.error_subtasks_not_done")
+
+    db = _bulk_db()
+    with (
+        patch.object(
+            task_manager,
+            "get_by_id",
+            new=AsyncMock(side_effect=lambda _db, i: tasks.get(i)),
+        ),
+        patch.object(
+            tasks_router,
+            "require_project_permission",
+            new=MagicMock(return_value=permission),
+        ),
+        patch.object(
+            tasks_router.rbac_manager,
+            "check_permission",
+            new=AsyncMock(return_value=False),
+        ),
+        patch.object(
+            tasks_router, "_change_status", new=AsyncMock(side_effect=change)
+        ) as move,
+    ):
+        body = schemas.TaskBulkStatusUpdate(
+            task_ids=[ok.id, refused.id, forbidden.id, missing, ok.id], status="done"
+        )
+        res = await tasks_router.bulk_update_task_status(body, MagicMock(), db, _user())
+
+    assert res.moved == [ok.id]
+    assert {(f.id, f.detail) for f in res.failed} == {
+        (refused.id, "task.error_subtasks_not_done"),
+        (forbidden.id, "project.missing_permission"),
+        (missing, "task.not_found"),
+    }
+    # duplicates are moved once; the forbidden task never reaches the board rules
+    assert move.await_count == 2
+    db.rollback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_pm", [False, True])
+async def test_bulk_status_overrides_blockers_only_for_project_managers(is_pm):
+    task = _task()
+    with (
+        patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
+        patch.object(
+            tasks_router,
+            "require_project_permission",
+            new=MagicMock(return_value=AsyncMock()),
+        ),
+        patch.object(
+            tasks_router.rbac_manager,
+            "check_permission",
+            new=AsyncMock(return_value=is_pm),
+        ),
+        patch.object(tasks_router, "_change_status", new=AsyncMock()) as move,
+    ):
+        body = schemas.TaskBulkStatusUpdate(task_ids=[task.id], status="in_progress")
+        await tasks_router.bulk_update_task_status(
+            body, MagicMock(), _bulk_db(), _user()
+        )
+    assert move.await_args.args[4] is is_pm  # override flag, same rule as one drag
+
+
+@pytest.mark.asyncio
+async def test_bulk_status_skips_tasks_already_there():
+    task = _task()  # status todo
+    with (
+        patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
+        patch.object(tasks_router, "_change_status", new=AsyncMock()) as move,
+    ):
+        body = schemas.TaskBulkStatusUpdate(task_ids=[task.id], status="todo")
+        res = await tasks_router.bulk_update_task_status(
+            body, MagicMock(), _bulk_db(), _user()
+        )
+    assert res.moved == [task.id] and not res.failed
+    move.assert_not_awaited()
+
+
+def test_bulk_status_limits_the_number_of_tasks():
+    from pydantic import ValidationError
+
+    ids = [uuid.uuid4() for _ in range(schemas.MAX_BULK_TASKS + 1)]
+    with pytest.raises(ValidationError):
+        schemas.TaskBulkStatusUpdate(task_ids=ids, status="done")
+    with pytest.raises(ValidationError):
+        schemas.TaskBulkStatusUpdate(task_ids=[], status="done")

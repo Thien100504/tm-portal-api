@@ -401,6 +401,7 @@ def test_tasks_update_position_200():
                 "app.modules.tasks.manager.task_manager.update_position",
                 new=AsyncMock(return_value=task),
             ),
+            patch("app.modules.tasks.router._change_status", new=AsyncMock()),
             patch(
                 "app.events.task_events.task_events.emit",
                 new=AsyncMock(return_value=None),

@@ -177,6 +177,7 @@ async def test_only_project_managers_override_rules_by_dragging(is_pm):
         patch.object(
             task_manager, "update_position", new=AsyncMock(return_value=task)
         ) as move,
+        patch.object(tasks_router, "_change_status", new=AsyncMock()) as change,
         patch.object(tasks_router.task_events, "emit", new=AsyncMock()),
     ):
         await tasks_router.update_task_position(
@@ -184,6 +185,9 @@ async def test_only_project_managers_override_rules_by_dragging(is_pm):
         )
     require.assert_called_once_with("task.update")
     assert check.await_args.args[2] == "project.settings"
+    # a new column is a status change: the shared path, with the same override rule
+    assert change.await_args.args[3] == "done"
+    assert change.await_args.args[4] is is_pm
     assert move.await_args.kwargs["override"] is is_pm
 
 

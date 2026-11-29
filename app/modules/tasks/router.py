@@ -18,6 +18,7 @@ from app.modules.projects.dependencies import (
 from app.modules.rbac.manager import rbac_manager
 from app.modules.tasks import schemas
 from app.modules.tasks.manager import task_manager
+from app.modules.tasks.status import change_task_status
 from app.modules.workspaces.features import require_feature
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -249,6 +250,66 @@ async def delete_task(
 # ═════════════════════════════════════════════════════════════════════
 
 
+async def _change_status(
+    db: AsyncSession,
+    background_tasks: BackgroundTasks,
+    task,
+    new_status: str,
+    override: bool,
+    current_user: User,
+) -> None:
+    """Every status change goes through app/modules/tasks/status.py (rules,
+    events, notifications and unblocking, each exactly once)."""
+    await change_task_status(
+        db, background_tasks, task, new_status, override, current_user
+    )
+
+
+@router.post("/bulk/status", response_model=schemas.TaskBulkStatusResult)
+async def bulk_update_task_status(
+    body: schemas.TaskBulkStatusUpdate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Move several tasks to one status in one request (Kanban: drag a multi-selection).
+    Each task follows the same rules as dragging it alone (PUT /{task_id}/position):
+    task.update on its project, and only Project Managers move tasks past blockers.
+    A task that cannot move is reported with its reason; the others still move.
+    Done one after the other on one connection, instead of one request per task
+    that together exhausted the database pool.
+    """
+    moved: list[uuid.UUID] = []
+    failed: list[schemas.TaskBulkFailure] = []
+    for task_id in dict.fromkeys(body.task_ids):  # drop duplicates, keep the order
+        task = await task_manager.get_by_id(db, task_id)
+        if not task:
+            failed.append(schemas.TaskBulkFailure(id=task_id, detail="task.not_found"))
+            continue
+        if task.status == body.status:
+            moved.append(task_id)
+            continue
+        try:
+            await require_project_permission("task.update")(
+                task.project_id, db, current_user
+            )
+            can_override = await rbac_manager.check_permission(
+                db, current_user.id, "project.settings", project_id=task.project_id
+            )
+            await _change_status(
+                db, background_tasks, task, body.status, can_override, current_user
+            )
+        except HTTPException as exc:
+            # The permission check and the board rules refuse before changing anything,
+            # so there is nothing to undo. No rollback: it would expire every loaded
+            # object, current_user included, and the next task would fail to load it.
+            failed.append(schemas.TaskBulkFailure(id=task_id, detail=str(exc.detail)))
+            continue
+        moved.append(task_id)
+    return schemas.TaskBulkStatusResult(moved=moved, failed=failed)
+
+
 @router.put("/{task_id}/status", response_model=schemas.TaskResponseBase)
 async def update_task_status(
     task_id: uuid.UUID,
@@ -268,74 +329,9 @@ async def update_task_status(
     ):
         raise HTTPException(status_code=403, detail="auth.only_pm_override")
 
-    old_status = task.status
-    task = await task_manager.update_status(
-        db, task, status_in.status, override=status_in.override
+    await _change_status(
+        db, background_tasks, task, status_in.status, status_in.override, current_user
     )
-    await db.flush()
-    await db.refresh(task)
-
-    await automation_manager.execute_rules(
-        db,
-        task.project_id,
-        "task.status_changed",
-        task,
-        context={"old_status": old_status, "new_status": task.status},
-    )
-    await db.commit()
-
-    await task_events.emit(
-        db,
-        background_tasks,
-        "task.updated",
-        task,
-        actor=current_user,
-        extra={
-            "changes": {"status": task.status, "old_status": old_status},
-            "title": f"🔄 {task.title[:60]}",
-            "message": f"Moved {old_status} → {task.status} by {current_user.full_name}",
-        },
-    )
-
-    if task.status == "done":
-        await task_events.emit(
-            db, background_tasks, "task.completed", task, actor=current_user
-        )
-
-        if task.created_by and task.created_by != current_user.id:
-            await task_events.emit_direct_notification(
-                db,
-                user_id=task.created_by,
-                title_key="notification.task.completed",
-                title_params={"title": task.title[:60]},
-                message_key="notification.task.completed_by",
-                message_params={"actor": current_user.full_name},
-                type="success",
-                entity_id=task.id,
-                project_id=task.project_id,
-            )
-            await db.commit()
-
-        unblocked_tasks = await task_manager.check_and_unblock_dependents(db, task.id)
-        for u_task in unblocked_tasks:
-            if u_task.assignee_id:
-                await task_events.emit_direct_notification(
-                    db,
-                    user_id=u_task.assignee_id,
-                    title_key="notification.task.unblocked",
-                    title_params={"title": u_task.title[:60]},
-                    message_key="notification.task.unblocked_message",
-                    message_params={},
-                    type="info",
-                    entity_id=u_task.id,
-                    project_id=u_task.project_id,
-                )
-            await task_events.emit(
-                db, background_tasks, "task.unblocked", u_task, actor=current_user
-            )
-        if unblocked_tasks:
-            await db.commit()
-
     await db.refresh(task)
     return task
 
@@ -357,6 +353,14 @@ async def update_task_position(
         db, current_user.id, "project.settings", project_id=task.project_id
     )
 
+    # Dropping a card in another column is a status change like any other:
+    # same rules, events, notifications and unblocking as PUT /status
+    status_changed = task.status != position_in.status
+    if status_changed:
+        await _change_status(
+            db, background_tasks, task, position_in.status, can_override, current_user
+        )
+
     task = await task_manager.update_position(
         db,
         task,
@@ -368,14 +372,16 @@ async def update_task_position(
     await db.refresh(task)
     await db.commit()
 
-    await task_events.emit(
-        db,
-        background_tasks,
-        "task.updated",
-        task,
-        actor=current_user,
-        extra={"changes": {"position": "Updated", "status": position_in.status}},
-    )
+    # the status change already told everyone; a reorder alone still needs a refresh
+    if not status_changed:
+        await task_events.emit(
+            db,
+            background_tasks,
+            "task.updated",
+            task,
+            actor=current_user,
+            extra={"changes": {"position": "Updated"}},
+        )
     return task
 
 
