@@ -321,12 +321,63 @@ async def test_workspace_chat_cannot_call_project_write_tools():
     assert out == "Error: Tool 'delete_tasks' is not available in the workspace chat."
 
 
-def test_creating_projects_is_the_only_write_in_the_workspace_chat():
+def test_the_workspace_chat_writes_only_projects_and_new_tasks():
+    # changing or deleting stays in each project's own chat
     assert {t["function"]["name"] for t in workspace_chat.WORKSPACE_TOOLS} == {
         "list_projects",
         "list_tasks",
         "create_project",
+        "create_task",
     }
+
+
+def test_the_project_is_found_by_name_or_the_user_is_asked():
+    shop, shoes, blog = _project("Shop"), _project("Shoes"), _project("Blog")
+    projects = [shop, shoes, blog]
+    assert workspace_chat._find_project(projects, "shop") == (shop, None)  # exact wins
+    assert workspace_chat._find_project(projects, "blo") == (blog, None)
+    assert (
+        "matches several projects" in workspace_chat._find_project(projects, "sho")[1]
+    )
+    assert "no project matches" in workspace_chat._find_project(projects, "wiki")[1]
+    assert "which project" in workspace_chat._find_project(projects, " ")[1]
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_task_goes_through_the_project_assistant_tool():
+    shop = _project("Shop")
+    shop.workspace_id = uuid.uuid4()
+    shop.methodology = "scrum"
+    db = AsyncMock()
+    db.get.return_value = SimpleNamespace(type="team", settings={})
+    tool = AsyncMock(
+        return_value="[toast:success]{}[/toast]\nOK: created task 'Pay' (priority high)"
+    )
+    with patch("app.modules.ai.tools.dispatch_tool_call", tool):
+        out = await workspace_chat.dispatch_workspace_tool(
+            _tool(
+                "create_task",
+                {
+                    "project": "shop",
+                    "title": "Pay",
+                    "priority": "high",
+                    "sprint": "current",
+                },
+            ),
+            [shop],
+            SimpleNamespace(id=uuid.uuid4()),
+            db,
+            workspace_id=shop.workspace_id,
+        )
+    call, project_id = tool.await_args.args[0], tool.await_args.args[1]
+    assert project_id == shop.id
+    assert json.loads(call["function"]["arguments"]) == {
+        "title": "Pay",
+        "priority": "high",
+        "sprint": "current",
+    }
+    assert tool.await_args.kwargs["methodology"] == "scrum"
+    assert "OK: in project 'Shop', created task 'Pay'" in out
 
 
 @pytest.mark.asyncio

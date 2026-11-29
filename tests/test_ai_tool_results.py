@@ -534,3 +534,67 @@ async def test_a_waterfall_project_prompt_lists_its_phases():
     assert "5b. WATERFALL" in prompt and "phases" in prompt
     names = {t["function"]["name"] for t in kwargs["tools"]}
     assert tools.PHASE_TOOLS <= names and not (tools.SPRINT_TOOLS & names)
+
+
+def _sprints():
+    return [
+        SimpleNamespace(id=uuid.uuid4(), name="Sprint 1", status="completed"),
+        SimpleNamespace(id=uuid.uuid4(), name="Sprint 2", status="active"),
+        SimpleNamespace(id=uuid.uuid4(), name="Sprint 3 - payments", status="planning"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sprints_are_found_by_name_current_or_backlog():
+    s1, s2, s3 = sprints = _sprints()
+    with patch.object(
+        tools.sprint_manager, "get_sprints_by_project", AsyncMock(return_value=sprints)
+    ):
+        resolve = lambda value: tools._resolve_sprint(_db(), uuid.uuid4(), value)  # noqa: E731
+        assert await resolve("current") == (s2.id, "Sprint 2", None)
+        assert await resolve("payments") == (s3.id, s3.name, None)
+        assert await resolve("backlog") == (None, None, None)
+        assert "is completed" in (await resolve("sprint 1"))[2]
+        assert "matches several sprints" in (await resolve("sprint"))[2]
+        assert "no sprint matches" in (await resolve("Sprint 9"))[2]
+
+
+@pytest.mark.asyncio
+async def test_create_task_in_the_current_sprint(allowed):
+    sprints = _sprints()
+    db = _db()
+    db.scalar.return_value = None  # no duplicate
+    created = SimpleNamespace(
+        id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        title="Pay",
+        priority="high",
+        assignee_id=None,
+    )
+    create = AsyncMock(return_value=created)
+    with (
+        patch.object(
+            tools.sprint_manager,
+            "get_sprints_by_project",
+            AsyncMock(return_value=sprints),
+        ),
+        patch.object(tools.task_manager, "create_task", create),
+        patch.object(tools.automation_manager, "execute_rules", AsyncMock()),
+        patch.object(tools.task_events, "emit", AsyncMock()),
+    ):
+        out = await tools.dispatch_tool_call(
+            _call("create_task", title="Pay", priority="high", sprint="current"),
+            created.project_id,
+            SimpleNamespace(id=uuid.uuid4()),
+            db,
+            features=TEAM,
+            methodology="scrum",
+        )
+    assert create.await_args.args[1].sprint_id == sprints[1].id
+    assert "in sprint 'Sprint 2'" in out
+
+
+def test_sprint_parameter_only_where_sprints_are_used():
+    assert "sprint" in _props(tools.tools_for(TEAM, "scrum"), "create_task")
+    assert "sprint" not in _props(tools.tools_for(TEAM, "waterfall"), "create_task")
+    assert "sprint" not in _props(tools.tools_for(PERSONAL, "kanban"), "update_task")
