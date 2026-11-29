@@ -6,12 +6,31 @@ Workflow: `.github/workflows/ci.yml`. Branch flow: feature branch → PR into `d
 
 | Job | PR → `develop` | PR → `main` (release) | push `develop` | push `main` / tag `v*` |
 |---|---|---|---|---|
-| Lint, format and tests | always | always | always | always |
+| Lint | always | always | always | always |
+| Format | always | always | always | always |
+| Tests | always | always | always | always |
+| Security (Secrets, Dependencies, Code, Workflows, Image) | always | always | always | always |
 | Migrations | only if `alembic/`, `alembic.ini`, `app/models/`, `requirements.txt` or `ci.yml` changed | always | – | – |
 | UI contract | only if `app/` or `ci.yml` changed | always | – | – |
-| Docker image | – | – | – | always |
+| Docker image (amd64, arm64) + manifest | – | – | – | always, after every check above passes |
 
 The `Detect changes` job compares the PR merge commit with its first parent, so the filter sees exactly what the PR changes. Release PRs skip the filter on purpose: everything that ships to `main` gets the full check.
+
+
+## Order
+
+Every check above runs **in parallel and on its own** (one status per check on a PR). Release images are built only when **all of them pass, Security included**:
+
+```
+Lint ─┐
+Format ┤
+Tests  ┤──▶ Docker image (amd64) ┐ native runners, in parallel
+Security┘    Docker image (arm64) ┘──▶ Docker manifest (vX.Y.Z / latest / sha-…)
+```
+
+- Security is `.github/workflows/security.yml`. `ci.yml` calls it on every PR and push, and it also runs on its own **every Monday**, with or without a release, because new advisories affect code that did not change.
+- Each architecture is built on a runner of that architecture (`ubuntu-latest`, `ubuntu-24.04-arm`). The server is an ARM64 VM. With QEMU emulation, the arm64 build once took over an hour after the npm cache was invalidated.
+- The manifest job puts both architectures under the same tags. The server pulls `latest` and gets its own architecture.
 
 ## Jobs
 
