@@ -3,7 +3,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import desc, select
 
 # from app.modules.automation.schemas import AutomationRuleCreate # Not needed for basic toggle/list
@@ -18,6 +18,7 @@ from app.modules.sprints.manager import sprint_manager
 from app.modules.sprints.schemas import SprintCreate
 from app.modules.tasks.manager import task_manager
 from app.modules.tasks.schemas import TaskCreate, TaskUpdate
+from app.modules.tasks.status import change_task_status
 
 logger = logging.getLogger(__name__)
 
@@ -449,11 +450,16 @@ async def dispatch_tool_call(
                 await task_manager.update(
                     db, db_obj=task, obj_in=TaskUpdate(**update_data)
                 )
-            # TaskUpdate has no status: a status change goes through the same
-            # rules as moving the card (subtasks, dependencies), or it was lost
+            if update_data:
+                await db.commit()
+            # The same path as moving the card: board rules, automation rules,
+            # events (realtime refresh for everyone) and notifications
             if status and status != task.status:
-                await task_manager.update_status(db, task, status)
-            await db.commit()
+                background = BackgroundTasks()
+                await change_task_status(
+                    db, background, task, status, False, current_user
+                )
+                await background()
             toast = _toast("success", "chatbot.toast.task_updated", title=task.title)
             return f"{toast}\nUpdated task: {task.title} (status: {task.status})"
         except HTTPException as e:

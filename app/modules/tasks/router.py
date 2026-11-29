@@ -18,6 +18,7 @@ from app.modules.projects.dependencies import (
 from app.modules.rbac.manager import rbac_manager
 from app.modules.tasks import schemas
 from app.modules.tasks.manager import task_manager
+from app.modules.tasks.status import change_task_status
 from app.modules.workspaces.features import require_feature
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -257,73 +258,11 @@ async def _change_status(
     override: bool,
     current_user: User,
 ) -> None:
-    """Move one task to new_status: the board rules, automation rules, events and
-    notifications. The caller has already checked the user's permission."""
-    old_status = task.status
-    task = await task_manager.update_status(db, task, new_status, override=override)
-    await db.flush()
-    await db.refresh(task)
-
-    await automation_manager.execute_rules(
-        db,
-        task.project_id,
-        "task.status_changed",
-        task,
-        context={"old_status": old_status, "new_status": task.status},
+    """Every status change goes through app/modules/tasks/status.py (rules,
+    events, notifications and unblocking, each exactly once)."""
+    await change_task_status(
+        db, background_tasks, task, new_status, override, current_user
     )
-    await db.commit()
-
-    await task_events.emit(
-        db,
-        background_tasks,
-        "task.updated",
-        task,
-        actor=current_user,
-        extra={
-            "changes": {"status": task.status, "old_status": old_status},
-            "title": f"🔄 {task.title[:60]}",
-            "message": f"Moved {old_status} → {task.status} by {current_user.full_name}",
-        },
-    )
-
-    if task.status == "done":
-        await task_events.emit(
-            db, background_tasks, "task.completed", task, actor=current_user
-        )
-
-        if task.created_by and task.created_by != current_user.id:
-            await task_events.emit_direct_notification(
-                db,
-                user_id=task.created_by,
-                title_key="notification.task.completed",
-                title_params={"title": task.title[:60]},
-                message_key="notification.task.completed_by",
-                message_params={"actor": current_user.full_name},
-                type="success",
-                entity_id=task.id,
-                project_id=task.project_id,
-            )
-            await db.commit()
-
-        unblocked_tasks = await task_manager.check_and_unblock_dependents(db, task.id)
-        for u_task in unblocked_tasks:
-            if u_task.assignee_id:
-                await task_events.emit_direct_notification(
-                    db,
-                    user_id=u_task.assignee_id,
-                    title_key="notification.task.unblocked",
-                    title_params={"title": u_task.title[:60]},
-                    message_key="notification.task.unblocked_message",
-                    message_params={},
-                    type="info",
-                    entity_id=u_task.id,
-                    project_id=u_task.project_id,
-                )
-            await task_events.emit(
-                db, background_tasks, "task.unblocked", u_task, actor=current_user
-            )
-        if unblocked_tasks:
-            await db.commit()
 
 
 @router.post("/bulk/status", response_model=schemas.TaskBulkStatusResult)
@@ -414,6 +353,14 @@ async def update_task_position(
         db, current_user.id, "project.settings", project_id=task.project_id
     )
 
+    # Dropping a card in another column is a status change like any other:
+    # same rules, events, notifications and unblocking as PUT /status
+    status_changed = task.status != position_in.status
+    if status_changed:
+        await _change_status(
+            db, background_tasks, task, position_in.status, can_override, current_user
+        )
+
     task = await task_manager.update_position(
         db,
         task,
@@ -425,14 +372,16 @@ async def update_task_position(
     await db.refresh(task)
     await db.commit()
 
-    await task_events.emit(
-        db,
-        background_tasks,
-        "task.updated",
-        task,
-        actor=current_user,
-        extra={"changes": {"position": "Updated", "status": position_in.status}},
-    )
+    # the status change already told everyone; a reorder alone still needs a refresh
+    if not status_changed:
+        await task_events.emit(
+            db,
+            background_tasks,
+            "task.updated",
+            task,
+            actor=current_user,
+            extra={"changes": {"position": "Updated"}},
+        )
     return task
 
 
