@@ -51,8 +51,11 @@ async def create_sprint(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Create a sprint. PM/owner only."""
-    await get_project_pm_access(project_id, db, current_user)
+    """Create a sprint. PM/owner only, in a Scrum project."""
+    project = await get_project_pm_access(project_id, db, current_user)
+    # Kanban is continuous flow and Waterfall runs on phases: sprints are Scrum's
+    if getattr(project, "methodology", "scrum") != "scrum":
+        raise HTTPException(status_code=400, detail="sprint.error_not_scrum")
     sprint = await sprint_manager.create(db, obj_in=sprint_in, project_id=project_id)
     await sprint_events.emit(
         db, background_tasks, "sprint.created", sprint, actor=current_user

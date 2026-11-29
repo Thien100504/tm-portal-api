@@ -181,8 +181,8 @@ def _stat_line(s: dict) -> str:
         f"- {s['name']} ({s.get('methodology', 'kanban')}): {s['total']} tasks, "
         f"{s['done']} done ({pct}%), {s['overdue']} overdue"
     )
-    # Waterfall projects run on phases, not sprints
-    if s.get("methodology") != "waterfall":
+    # only Scrum projects run on sprints (Waterfall: phases, Kanban: the board)
+    if s.get("methodology") == "scrum":
         line += f", active sprint: {s['sprint'] or 'none'}"
     return line
 
@@ -270,6 +270,7 @@ async def _create_task_in_project(
         db,
         features=workspace_features(workspace),
         methodology=getattr(project, "methodology", None) or "kanban",
+        archived=getattr(project, "status", None) == "archived",
     )
     return result.replace(
         "OK: created task", f"OK: in project '{project.name}', created task", 1
@@ -368,6 +369,8 @@ async def chat_with_workspace(
     projects = await project_manager.get_projects_for_user(
         db, current_user.id, session.workspace_id
     )
+    # archived projects are read-only and out of daily work
+    projects = [p for p in projects if getattr(p, "status", None) != "archived"]
     stats = await project_stats(db, projects)
     shown = stats[:MAX_PROJECTS_IN_PROMPT]
     more = len(stats) - len(shown)

@@ -11,6 +11,7 @@ class AdminUserResponse(BaseModel):
     system_role: str
     is_active: bool
     created_at: datetime
+    avatar_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
