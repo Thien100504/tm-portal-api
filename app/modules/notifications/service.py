@@ -142,9 +142,13 @@ async def create_and_push(
     entity_type: str | None = None,
     entity_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
+    channels: list[str] | None = None,
+    email: str | None = None,
 ) -> dict:
     """
     Publish notification to RabbitMQ for the notification worker to persist.
+    channels defaults to in-app only; add "email" (with the user's address, and
+    plain title/message, which the email sender uses) for reminders.
     The worker stores it and pushes it to Redis for WebSocket delivery
     (pushing here as well delivered every notification twice).
 
@@ -167,8 +171,10 @@ async def create_and_push(
         "entity_id": str(entity_id) if entity_id else None,
         "project_id": str(project_id) if project_id else None,
         "task_id": str(entity_id) if entity_id and entity_type == "task" else None,
-        "channels": ["inapp"],
+        "channels": channels or ["inapp"],
     }
+    if email:
+        payload["email"] = email
     if event_data:
         payload["data"] = event_data  # type: ignore[assignment]
 

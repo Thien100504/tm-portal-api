@@ -412,7 +412,7 @@ async def test_tool_toasts_carry_an_i18n_key_and_params():
         ),
         patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
         patch.object(tools.task_manager, "update", AsyncMock()),
-        patch.object(tools.task_manager, "update_status", AsyncMock()),
+        patch.object(tools, "change_task_status", AsyncMock()),
     ):
         result = await tools.dispatch_tool_call(
             call, project_id, SimpleNamespace(id=uuid.uuid4()), db
@@ -455,7 +455,8 @@ def _update_call(task_id, **args):
 
 
 @pytest.mark.asyncio
-async def test_chat_status_change_goes_through_update_status():
+async def test_chat_status_change_goes_through_the_shared_status_path():
+    """Same path as dragging the card: rules, events and notifications run too."""
     from app.modules.ai import tools
 
     project_id = uuid.uuid4()
@@ -463,7 +464,7 @@ async def test_chat_status_change_goes_through_update_status():
         id=uuid.uuid4(), project_id=project_id, title="VNPay", status="todo"
     )
 
-    async def move(_db, t, status, override=False):
+    async def move(_db, _background, t, status, override, _actor):
         t.status = status
 
     update, update_status = AsyncMock(), AsyncMock(side_effect=move)
@@ -474,7 +475,7 @@ async def test_chat_status_change_goes_through_update_status():
         ),
         patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
         patch.object(tools.task_manager, "update", update),
-        patch.object(tools.task_manager, "update_status", update_status),
+        patch.object(tools, "change_task_status", update_status),
     ):
         result = await tools.dispatch_tool_call(
             _update_call(task.id, status="in_progress"),

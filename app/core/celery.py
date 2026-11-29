@@ -30,11 +30,6 @@ celery_app.conf.update(
 
 # ── Beat Schedule (GAP-06 fix) ───────────────────────────────────────
 celery_app.conf.beat_schedule = {
-    "check_overdue_tasks": {
-        "task": "app.workers.cron_tasks.check_overdue_tasks",
-        "schedule": 30.0 * 60,  # every 30 minutes (in seconds)
-        "options": {"queue": "default"},
-    },
     "snapshot_sprint_progress": {
         "task": "app.workers.cron_tasks.snapshot_sprint_progress",
         "schedule": crontab(hour=0, minute=0),  # daily at midnight
