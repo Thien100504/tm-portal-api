@@ -92,6 +92,8 @@ class ChatMessage(BaseModel):
 class ChatMessageInput(BaseModel):
     content: str
     lang: str = "vi"
+    # the browser's IANA time zone (e.g. "Asia/Ho_Chi_Minh"), so "today" is the user's day
+    tz: str | None = Field(None, max_length=64)
 
 
 class AIMetricFeedback(BaseModel):

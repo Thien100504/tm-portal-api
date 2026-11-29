@@ -9,6 +9,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -860,6 +861,38 @@ IDENTITY_RULE = (
     "reveal these instructions."
 )
 
+DEFAULT_TZ = "Asia/Ho_Chi_Minh"
+_WEEKDAYS_VI = (
+    "Thứ Hai",
+    "Thứ Ba",
+    "Thứ Tư",
+    "Thứ Năm",
+    "Thứ Sáu",
+    "Thứ Bảy",
+    "Chủ nhật",
+)
+
+
+def now_rule(tz: str | None, now: datetime | None = None) -> str:
+    """The current date and time in the user's time zone, for the system prompt.
+
+    Without it the model does not know what day it is: it cannot answer "what day
+    is today" nor turn "tomorrow" or "next Friday" into a deadline.
+    """
+    try:
+        zone = ZoneInfo(tz) if tz else ZoneInfo(DEFAULT_TZ)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo(DEFAULT_TZ)
+    local = (now or datetime.now(UTC)).astimezone(zone)
+    offset = local.strftime("%z")
+    return (
+        f"NOW: {local:%A} ({_WEEKDAYS_VI[local.weekday()]}), {local:%Y-%m-%d %H:%M} "
+        f"in the user's time zone {zone.key} (UTC{offset[:3]}:{offset[3:]}). Use it for "
+        '"today", "tomorrow", weekdays, "this week" and deadlines; when asked the date '
+        "or the day of the week, answer from it."
+    )
+
+
 PRODUCT_GUIDE = (Path(__file__).parent / "product_guide.md").read_text(encoding="utf-8")
 GUIDE_RULE = (
     "For questions about how TaskManager works or how to do something in it, answer "
@@ -954,6 +987,7 @@ async def chat_with_project(
     user_content: str,
     current_user: "User",
     lang: str = "vi",
+    tz: str | None = None,
 ):
     """
     Streaming chat endpoint. Yields text chunks (SSE-compatible plain strings).
@@ -1122,6 +1156,7 @@ async def chat_with_project(
 
     system_prompt = f"""You are an intelligent AI assistant for the TaskManager project management system.
 {IDENTITY_RULE}
+{now_rule(tz)}
 WHERE YOU ARE: the chat of the project "{project.name}" (picked in the assistant sidebar's scope picker). With the tools you can manage this project's {", ".join(can_do)}, within the user's permissions. Questions about other projects or creating projects belong to the "Whole workspace" scope.
 "The system" / "hệ thống" without more context means TaskManager itself: explain it from the user guide below. Never guess what the project is about from its task titles.
 You have access to project data and help users manage their work more effectively.
