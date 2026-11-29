@@ -303,10 +303,15 @@ async def test_google_sign_in_off_without_client_id():
 
 @pytest.mark.asyncio
 async def test_providers():
-    with patch.object(auth_router.settings, "GOOGLE_CLIENT_ID", CLIENT_ID):
-        assert await auth_router.auth_providers() == {"google_client_id": CLIENT_ID}
-    with patch.object(auth_router.settings, "GOOGLE_CLIENT_ID", ""):
-        assert await auth_router.auth_providers() == {"google_client_id": None}
+    reset_on = AsyncMock(return_value=True)
+    with patch.object(auth_router.password_reset, "email_enabled", reset_on):
+        with patch.object(auth_router.settings, "GOOGLE_CLIENT_ID", CLIENT_ID):
+            assert await auth_router.auth_providers() == {
+                "google_client_id": CLIENT_ID,
+                "password_reset": True,
+            }
+        with patch.object(auth_router.settings, "GOOGLE_CLIENT_ID", ""):
+            assert (await auth_router.auth_providers())["google_client_id"] is None
 
 
 @pytest.mark.asyncio

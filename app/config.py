@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # OAuth client ID from Google Cloud Console ("Web application"). Empty turns
     # "Sign in with Google" off. It is public: the browser sends it to Google.
     GOOGLE_CLIENT_ID: str = ""
+    # The site's public address (e.g. https://tm.tiedevops.com), used to build the
+    # links sent by email. Empty turns "forgot password" off.
+    PUBLIC_APP_URL: str = ""
+    PASSWORD_RESET_MINUTES: int = 30
 
     # --- AI Integration (NVIDIA / OpenAI) ---
     OPENAI_API_KEY: str = ""
