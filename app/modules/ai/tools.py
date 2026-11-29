@@ -528,20 +528,6 @@ async def _resolve_assignee(
     return None, f"'{wanted}' matches several members; ask the user which one"
 
 
-async def _is_member(
-    db: AsyncSession, project_id: uuid.UUID, user_id: uuid.UUID
-) -> bool:
-    return bool(
-        await db.scalar(
-            select(ProjectMember.user_id).where(
-                ProjectMember.project_id == project_id,
-                ProjectMember.user_id == user_id,
-                ProjectMember.is_deleted.is_(False),
-            )
-        )
-    )
-
-
 def _epic_arg(value) -> tuple[uuid.UUID | None, bool]:
     """epic_id argument -> (id, clear)."""
     if value is None:
@@ -671,12 +657,9 @@ async def _create_task(db, args, project_id, user, features, **_):
     if priority not in PRIORITIES:
         priority = "medium"
 
+    # (in a personal workspace task_manager assigns the task to its owner)
     assignee_id = None
-    if not features.get("enable_members", True):
-        # A personal workspace is one person: their tasks are theirs
-        if await _is_member(db, project_id, user.id):
-            assignee_id = user.id
-    elif args.get("assignee"):
+    if features.get("enable_members", True) and args.get("assignee"):
         assignee_id, error = await _resolve_assignee(
             db, project_id, str(args["assignee"]), user
         )
