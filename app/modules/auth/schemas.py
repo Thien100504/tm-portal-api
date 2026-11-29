@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -53,9 +54,15 @@ class UserLogin(BaseModel):
     password: str
 
 
-class GoogleLoginRequest(BaseModel):
+class GoogleCredential(BaseModel):
     # the ID token (JWT) Google Identity Services gives the browser
     credential: str = Field(..., min_length=20, max_length=8192)
+
+
+class GoogleLoginRequest(GoogleCredential):
+    # signin: only an account already registered/linked with Google;
+    # signup: create a new account (refused when the email is taken)
+    mode: Literal["signin", "signup"] = "signin"
 
 
 class AuthProvidersResponse(BaseModel):

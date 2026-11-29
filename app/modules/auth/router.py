@@ -125,23 +125,12 @@ async def auth_providers():
     return {"google_client_id": settings.GOOGLE_CLIENT_ID or None}
 
 
-@router.post("/google", response_model=schemas.TokenResponse)
-async def google_login(
-    body: schemas.GoogleLoginRequest, db: AsyncSession = Depends(get_db)
-):
-    """
-    Sign in with a Google ID token (from Google Identity Services on the web page).
-
-    - An account already linked to this Google account signs in.
-    - Otherwise an account with the same email is linked to it, but only when
-      Google has verified that the email belongs to this Google account.
-    - Otherwise a new account (with its Personal Workspace) is created; it has
-      no password until the user sets one on the profile page.
-    """
+async def verify_google_credential(credential: str) -> google.GoogleIdentity:
+    """The Google identity in an ID token, or the matching HTTP error."""
     if not settings.GOOGLE_CLIENT_ID:
         raise HTTPException(status_code=404, detail="auth.google_disabled")
     try:
-        ident = await google.verify_id_token(body.credential, settings.GOOGLE_CLIENT_ID)
+        return await google.verify_id_token(credential, settings.GOOGLE_CLIENT_ID)
     except google.GoogleUnavailableError:
         raise HTTPException(status_code=503, detail="auth.google_unavailable")
     except google.GoogleTokenError:
@@ -149,39 +138,53 @@ async def google_login(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="auth.google_invalid_token"
         )
 
+
+@router.post("/google", response_model=schemas.TokenResponse)
+async def google_login(
+    body: schemas.GoogleLoginRequest, db: AsyncSession = Depends(get_db)
+):
+    """
+    Sign in or sign up with a Google ID token (Google Identity Services).
+
+    - An account linked to this Google account signs in (either mode).
+    - mode=signin, not linked: refused (auth.google_not_registered). An account
+      made with email and password links Google from its profile first.
+    - mode=signup, not linked: a new account (with its Personal Workspace) is
+      created, with no password until the user sets one. Refused when Google has
+      not verified the email, or when the email already has an account.
+    """
+    ident = await verify_google_credential(body.credential)
+
     user = await user_manager.get_by_google_sub(db, ident.sub)
     if user is None:
-        # linking or creating by email needs proof that the email is theirs
+        if body.mode == "signin":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="auth.google_not_registered",
+            )
+        # the new account's email must provably belong to this Google account
         if not ident.email_verified:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="auth.google_email_unverified",
             )
-        user = await user_manager.get_by_email_ci(db, ident.email)
-        if user is not None:
-            if not user.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail="auth.inactive_user"
-                )
-            if user.google_sub:
-                # the email's account is already linked to another Google account
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="auth.google_account_mismatch",
-                )
-            user.google_sub = ident.sub
-            if not user.avatar_url and ident.picture:
-                user.avatar_url = ident.picture
-            await db.commit()
-        else:
-            name = (ident.name or ident.email.split("@")[0]).strip()[:100]
-            user = await user_manager.create_from_google(
-                db,
-                email=ident.email,
-                full_name=name if len(name) >= 2 else ident.email[:100],
-                google_sub=ident.sub,
-                avatar_url=ident.picture,
+        if await user_manager.get_by_email_ci(db, ident.email) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="auth.google_email_registered",
             )
+        name = (ident.name or ident.email.split("@")[0]).strip()[:100]
+        user = await user_manager.create_from_google(
+            db,
+            email=ident.email,
+            full_name=name if len(name) >= 2 else ident.email[:100],
+            google_sub=ident.sub,
+            avatar_url=ident.picture,
+        )
+    elif not user.avatar_url and ident.picture:
+        # an account without a picture takes its Google one
+        user.avatar_url = ident.picture
+        await db.commit()
 
     if not user.is_active:
         raise HTTPException(

@@ -417,6 +417,7 @@ REASONS = {
     "task.error_invalid_epic": "that epic does not belong to this project",
     "task.error_invalid_sprint": "that sprint does not belong to this project",
     "sprint.error_already_active": "another sprint is already active; complete it first",
+    "sprint.error_not_scrum": "sprints are only for Scrum projects; a project manager can switch the project to Scrum in Edit project",
     "project.archived": "this project is archived: it can only be viewed; a project manager can restore it",
     "sprint.error_not_in_planning": "only a sprint that has not started can be started",
     "sprint.error_not_active": "only the active sprint can be completed",
@@ -432,7 +433,8 @@ REASONS = {
 }
 
 
-# A Waterfall project runs on phases, the others on a board or sprints
+# A Waterfall project runs on phases, a Scrum project on sprints, a Kanban
+# project on its board alone (continuous flow, no sprints)
 PHASE_TOOLS = frozenset(
     {"list_phases", "create_phase", "start_phase", "complete_phase"}
 )
@@ -445,9 +447,10 @@ def tools_for(
     features: dict[str, bool] | None, methodology: str | None = None
 ) -> list[dict]:
     """The tools offered to the model: only for features this workspace uses
-    and the project's way of working (phases for Waterfall, sprints otherwise)."""
+    and the project's way of working (phases for Waterfall, sprints for Scrum)."""
     features = features or {}
     waterfall = methodology == "waterfall"
+    sprints = _sprint_allowed(features, methodology)
     offered = []
     for tool in TOOLS_SCHEMA:
         name = tool["function"]["name"]
@@ -455,14 +458,14 @@ def tools_for(
         if feature and not features.get(feature, True):
             continue
         if (name in PHASE_TOOLS and not waterfall) or (
-            name in SPRINT_TOOLS and waterfall
+            name in SPRINT_TOOLS and not sprints
         ):
             continue
         tool = copy.deepcopy(tool)
         props = tool["function"]["parameters"]["properties"]
         if not waterfall:
             props.pop("phase_id", None)
-        if waterfall or not features.get("enable_sprint", True):
+        if not sprints:
             props.pop("sprint", None)
         if not features.get("enable_members", True):
             props.pop("assignee", None)  # one person: tasks are assigned to them
@@ -690,8 +693,12 @@ async def _resolve_sprint(
     return sprint.id, sprint.name, None
 
 
-def _sprint_allowed(features: dict, methodology: str | None) -> bool:
-    return features.get("enable_sprint", True) and methodology != "waterfall"
+def _sprint_allowed(features: dict | None, methodology: str | None) -> bool:
+    """Sprints are for Scrum projects (in a workspace that has sprints on).
+    An unknown methodology (older callers) keeps the old rule: not Waterfall."""
+    if methodology is None:
+        return (features or {}).get("enable_sprint", True)
+    return (features or {}).get("enable_sprint", True) and methodology == "scrum"
 
 
 def _epic_arg(value) -> tuple[uuid.UUID | None, bool]:
@@ -751,6 +758,11 @@ async def dispatch_tool_call(
             return _failed(
                 "this is a Waterfall project: it is planned in phases, not sprints",
                 reason_key="chatbot.reason.waterfall_no_sprints",
+            )
+        if name in SPRINT_TOOLS and methodology != "scrum":
+            return _failed(
+                "this is a Kanban project: work flows on the board without sprints; a project manager can switch it to Scrum in Edit project",
+                reason_key="sprint.error_not_scrum",
             )
 
     # The assistant acts for the user: every write needs the same permission as

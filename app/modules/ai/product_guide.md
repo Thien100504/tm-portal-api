@@ -21,11 +21,12 @@ described here, say TaskManager does not have it (do not invent screens such as
   start/end dates, optional Telegram group chat ID for notifications via the bot
   @TM_1005_BOT).
 - **Way of working** (chosen when creating the project, changed later with "Edit
-  project"): Kanban (a board), Scrum (sprints; only where the workspace uses
-  sprints, so not in a personal workspace) or Waterfall (phases one after another).
+  project"): Kanban (continuous flow on a board, no sprints), Scrum (work in
+  sprints; only where the workspace uses sprints, so not in a personal
+  workspace) or Waterfall (phases one after another). To use sprints in a
+  Kanban project, switch it to Scrum in "Edit project".
 - Inside a project the left sidebar shows: Overview, Kanban, then Sprints and
-  Timeline (Kanban/Scrum projects with sprints on) or Waterfall (Waterfall
-  projects), Roadmap, Automation, Settings. Items of features that are off are
+  Timeline (Scrum projects) or Waterfall (Waterfall projects), Roadmap, Automation, Settings. Items of features that are off are
   hidden.
 
 ## Roles and permissions
@@ -75,7 +76,7 @@ described here, say TaskManager does not have it (do not invent screens such as
 - A story cannot be a sub-task. A task under a story follows the story's epic.
   The Epic and Story fields are also in the create-task form and task details.
 
-## Sprints
+## Sprints (Scrum projects)
 - Sprints page: "Create new Sprint" (name, goal, dates), drag tasks from Backlog
   into the sprint, then "Start". Only one sprint can be active per project.
 - "End" the sprint: choose where unfinished tasks go — Backlog or another sprint.
@@ -121,11 +122,13 @@ described here, say TaskManager does not have it (do not invent screens such as
   has email set up).
 
 ## Other
-- Account: sign in with email and password, or with the "Sign in with Google"
-  button on the login and register pages (shown when the server has it on). A
-  Google sign-in uses the account with the same email (Google must have verified
-  it) or creates a new one. An account made with Google has no password until
-  one is set in Profile → Security; after that both ways work.
+- Account: register with email and password, or with "Sign up with Google" on
+  the register page; an account made with Google then uses "Sign in with Google"
+  on the login page (shown when the server has it on). An email+password account
+  links Google in Profile → Security ("Link Google"), after which both ways
+  work. An account made with Google has no password until one is set in
+  Profile → Security; unlinking Google needs a password first. The profile
+  picture comes from Google when the account has none.
 - Search box in the left sidebar finds projects and tasks.
 - Pomodoro timer in the topbar (focus/break, pick a task, picture-in-picture,
   fullscreen, ambient sounds).
