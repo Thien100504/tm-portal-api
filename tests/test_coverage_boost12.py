@@ -526,6 +526,7 @@ def _sprint_client():
 def test_sprints_create_201():
     """POST /api/v1/projects/{id}/sprints → 201."""
     client, db, user, proj = _sprint_client()
+    proj.methodology = "scrum"  # sprints are for Scrum projects
     sprint = _make_sprint(project_id=proj.id)
     try:
         with (
