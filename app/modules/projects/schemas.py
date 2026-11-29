@@ -85,3 +85,16 @@ class ProjectMemberResponse(BaseModel):
 
 
 ProjectResponse.model_rebuild()
+
+
+class TrashedProjectResponse(BaseModel):
+    """A project in the trash: restorable until purge_at, then deleted for good."""
+
+    id: uuid.UUID
+    name: str
+    description: str | None = None
+    workspace_id: uuid.UUID | None = None
+    methodology: str
+    deleted_at: datetime
+    purge_at: datetime
+    deleted_by_name: str | None = None

@@ -12,6 +12,7 @@ from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.automation.manager import automation_manager
 from app.modules.projects.dependencies import (
+    ensure_not_archived,
     get_project_access,
     require_project_permission,
 )
@@ -458,7 +459,8 @@ async def add_comment(
     task = await task_manager.get_by_id(db, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="task.not_found")
-    await get_project_access(task.project_id, db, current_user)
+    project = await get_project_access(task.project_id, db, current_user)
+    ensure_not_archived(project)  # an archived project is read-only
 
     comment = await task_manager.add_comment(
         db, task_id=task_id, user_id=current_user.id, content=comment_in.content

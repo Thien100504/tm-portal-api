@@ -44,7 +44,7 @@ class DashboardManager:
             q = (
                 select(func.count(Task.id))
                 .join(Project, Task.project_id == Project.id)
-                .where(Project.is_deleted.is_(False))
+                .where(Project.is_deleted.is_(False), Project.status != "archived")
             )
             if workspace_id:
                 q = q.where(Project.workspace_id == workspace_id)
@@ -83,7 +83,7 @@ class DashboardManager:
         upcoming_q = (
             select(Task, Project.name.label("project_name"))
             .join(Project, Task.project_id == Project.id)
-            .where(Project.is_deleted.is_(False))
+            .where(Project.is_deleted.is_(False), Project.status != "archived")
         )
         if workspace_id:
             upcoming_q = upcoming_q.where(Project.workspace_id == workspace_id)
@@ -130,6 +130,7 @@ class DashboardManager:
             .where(
                 (Project.owner_id == user_id) | (ProjectMember.user_id == user_id),
                 Project.is_deleted.is_(False),
+                Project.status != "archived",
             )
             .distinct()
             .order_by(Project.created_at.desc())
@@ -187,6 +188,7 @@ class DashboardManager:
                 ProjectMember.user_id == user_id,
                 ProjectMember.is_deleted.is_(False),
                 Project.is_deleted.is_(False),
+                Project.status != "archived",
                 Role.name == "Project Manager",
             )
         )
