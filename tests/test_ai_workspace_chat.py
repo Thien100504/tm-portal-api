@@ -212,12 +212,15 @@ async def test_stream_goes_to_the_assistant_of_the_sessions_scope(project_scoped
     ):
         await chat_router.stream_chat_reply(
             session.id,
-            SimpleNamespace(content="hi", lang="en"),
+            SimpleNamespace(content="hi", lang="en", tz="Asia/Tokyo"),
             AsyncMock(),
             SimpleNamespace(id=uuid.uuid4()),
         )
     assert project_chat.called is project_scoped
     assert workspace_chat_fn.called is not project_scoped
+    # the browser's time zone reaches the assistant
+    called = project_chat if project_scoped else workspace_chat_fn
+    assert called.call_args.kwargs["tz"] == "Asia/Tokyo"
 
 
 @pytest.mark.asyncio
@@ -234,7 +237,7 @@ async def test_stream_refuses_when_ai_is_not_configured():
     ):
         await chat_router.stream_chat_reply(
             session.id,
-            SimpleNamespace(content="hi", lang="en"),
+            SimpleNamespace(content="hi", lang="en", tz="Asia/Tokyo"),
             AsyncMock(),
             SimpleNamespace(id=uuid.uuid4()),
         )
@@ -429,10 +432,14 @@ async def test_workspace_chat_prompts_with_the_projects_and_streams_the_reply():
                 "Which project is behind?",
                 SimpleNamespace(id=uuid.uuid4()),
                 lang="en",
+                tz="Asia/Tokyo",
             )
         ]
 
     assert out == ["Blog is behind."]
+    assert (
+        "NOW: " in captured["prompt"] and "Asia/Tokyo (UTC+09:00)" in captured["prompt"]
+    )
     assert 'workspace "Team A"' in captured["prompt"]
     assert (
         "- Blog (kanban): 5 tasks, 1 done (20%), 3 overdue, active sprint: none"

@@ -159,10 +159,11 @@ async def stream_chat_reply(
             body.content,
             current_user,
             lang=body.lang,
+            tz=body.tz,
         )
     else:
         reply = chat_with_workspace(
-            db, session, body.content, current_user, lang=body.lang
+            db, session, body.content, current_user, lang=body.lang, tz=body.tz
         )
     return StreamingResponse(
         reply, media_type="text/plain; charset=utf-8", headers=ai_service.STREAM_HEADERS

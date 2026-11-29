@@ -25,6 +25,7 @@ from app.modules.ai.service import (
     GUIDE_RULE,
     IDENTITY_RULE,
     PRODUCT_GUIDE,
+    now_rule,
     reply_language,
     run_chat,
 )
@@ -356,6 +357,7 @@ async def chat_with_workspace(
     user_content: str,
     current_user: User,
     lang: str = "vi",
+    tz: str | None = None,
 ):
     """Stream the workspace assistant's reply (the caller checked access)."""
     session_id: uuid.UUID = session.id
@@ -372,6 +374,7 @@ async def chat_with_workspace(
 
     system_prompt = f"""You are the AI assistant of the workspace "{workspace.name if workspace else ""}" in the TaskManager project management system.
 {IDENTITY_RULE}
+{now_rule(tz)}
 WHERE YOU ARE: the workspace chat (scope "Whole workspace" in the assistant sidebar). The user is already here; never tell them to open the workspace chat.
 You can see every project the user can open in this workspace.
 

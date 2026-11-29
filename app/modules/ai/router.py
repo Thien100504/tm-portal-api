@@ -120,6 +120,7 @@ async def chat_stream(
             body.content,
             current_user,
             lang=body.lang,
+            tz=body.tz,
         ):
             yield chunk
 
