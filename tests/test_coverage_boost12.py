@@ -39,6 +39,7 @@ def _make_project(**kw):
     p.description = ""
     p.status = "active"
     p.type = "standard"
+    p.methodology = "kanban"
     p.start_date = None
     p.end_date = None
     p.telegram_chat_id = None
@@ -66,6 +67,7 @@ def _make_task(**kw):
     t.parent_task_id = kw.get("parent_task_id", None)
     t.deadline = kw.get("deadline", None)
     t.epic_id = kw.get("epic_id", None)  # None, not MagicMock attr
+    t.phase_id = kw.get("phase_id", None)
     t.workspace_id = kw.get("workspace_id", None)  # None, not MagicMock attr
     t.estimated_hours = kw.get("estimated_hours", None)
     t.story_points = kw.get("story_points", None)

@@ -49,6 +49,7 @@ async def create_project(
         db, project_in.workspace_id, current_user.id
     ):
         raise HTTPException(status_code=403, detail="project.workspace_forbidden")
+    await _check_methodology(db, project_in.workspace_id, project_in.methodology)
     return await project_manager.create_project_with_owner(
         db, project_in, current_user.id
     )
@@ -74,7 +75,23 @@ async def update_project(
 ):
     """Update a project. Requires the owner or a Project Manager."""
     project = await get_project_pm_access(project_id, db, current_user)
+    if project_in.methodology:
+        await _check_methodology(db, project.workspace_id, project_in.methodology)
     return await project_manager.update(db, db_obj=project, obj_in=project_in)
+
+
+async def _check_methodology(
+    db: AsyncSession, workspace_id: uuid.UUID | None, methodology: str
+) -> None:
+    """Scrum runs on sprints: the workspace must use them (a personal one does not)."""
+    if methodology != "scrum" or workspace_id is None:
+        return
+    from app.models.workspace import Workspace
+    from app.modules.workspaces.features import feature_on
+
+    workspace = await db.get(Workspace, workspace_id)
+    if not feature_on(workspace, "enable_sprint"):
+        raise HTTPException(status_code=400, detail="project.error_scrum_needs_sprints")
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

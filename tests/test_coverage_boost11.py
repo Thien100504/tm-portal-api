@@ -39,6 +39,7 @@ def _make_project(**kw):
     p.description = ""
     p.status = "active"
     p.type = "standard"
+    p.methodology = "kanban"
     p.start_date = None
     p.end_date = None
     p.telegram_chat_id = None

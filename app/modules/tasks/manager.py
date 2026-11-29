@@ -37,8 +37,15 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
         sprint_id: uuid.UUID | None = None,
         epic_id: uuid.UUID | None = None,
         assignee_id: uuid.UUID | None = None,
+        phase_id: uuid.UUID | None = None,
     ) -> None:
-        """Sprints, epics and assignees must belong to the task's project."""
+        """Sprints, epics, phases and assignees must belong to the task's project."""
+        if phase_id:
+            from app.models.phase import ProjectPhase
+
+            phase = await db.get(ProjectPhase, phase_id)
+            if not phase or phase.project_id != project_id:
+                raise HTTPException(status_code=400, detail="task.error_invalid_phase")
         if sprint_id:
             sprint = await db.get(Sprint, sprint_id)
             if not sprint or sprint.is_deleted or sprint.project_id != project_id:
@@ -205,6 +212,8 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
                 obj_in.epic_id = parent_task.epic_id
             if obj_in.sprint_id is None:
                 obj_in.sprint_id = parent_task.sprint_id
+            if obj_in.phase_id is None:
+                obj_in.phase_id = parent_task.phase_id
 
         from app.models.project import Project
 
@@ -221,6 +230,7 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
             sprint_id=obj_in.sprint_id,
             epic_id=obj_in.epic_id,
             assignee_id=obj_in.assignee_id,
+            phase_id=obj_in.phase_id,
         )
 
         task = Task(
@@ -349,17 +359,22 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
         _UNCHANGED = object()
         new_sprint_id = _UNCHANGED
         new_epic_id = _UNCHANGED
+        new_phase_id = _UNCHANGED
         if isinstance(obj_in, dict):
             if "sprint_id" in obj_in:
                 new_sprint_id = obj_in["sprint_id"]
             if "epic_id" in obj_in:
                 new_epic_id = obj_in["epic_id"]
+            if "phase_id" in obj_in:
+                new_phase_id = obj_in["phase_id"]
         else:
             _dump = obj_in.model_dump(exclude_unset=True)
             if "sprint_id" in _dump:
                 new_sprint_id = _dump["sprint_id"]
             if "epic_id" in _dump:
                 new_epic_id = _dump["epic_id"]
+            if "phase_id" in _dump:
+                new_phase_id = _dump["phase_id"]
 
         await self._check_refs(
             db,
@@ -367,6 +382,7 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
             db_obj.workspace_id,
             sprint_id=None if new_sprint_id is _UNCHANGED else new_sprint_id,
             epic_id=None if new_epic_id is _UNCHANGED else new_epic_id,
+            phase_id=None if new_phase_id is _UNCHANGED else new_phase_id,
         )
 
         if new_sprint_id is not _UNCHANGED and new_sprint_id != db_obj.sprint_id:
@@ -374,6 +390,13 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
                 sa_update(Task)
                 .where(Task.parent_task_id == db_obj.id, Task.is_deleted.is_(False))
                 .values(sprint_id=new_sprint_id)
+            )
+
+        if new_phase_id is not _UNCHANGED and new_phase_id != db_obj.phase_id:
+            await db.execute(
+                sa_update(Task)
+                .where(Task.parent_task_id == db_obj.id, Task.is_deleted.is_(False))
+                .values(phase_id=new_phase_id)
             )
 
         if new_epic_id is not _UNCHANGED and new_epic_id != db_obj.epic_id:

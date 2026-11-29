@@ -65,6 +65,10 @@ class Project(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
     )
     type: Mapped[str] = mapped_column(String, default="standard", nullable=False)
+    # How the work is run: kanban (a board), scrum (sprints) or waterfall (phases)
+    methodology: Mapped[str] = mapped_column(
+        String(20), default="kanban", server_default="kanban", nullable=False
+    )
     status: Mapped[str] = mapped_column(String, default="active", nullable=False)
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)

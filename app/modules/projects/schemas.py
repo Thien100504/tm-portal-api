@@ -1,7 +1,11 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+# kanban: a board; scrum: sprints; waterfall: phases run one after another
+Methodology = Literal["kanban", "scrum", "waterfall"]
 
 
 class ProjectBase(BaseModel):
@@ -13,6 +17,7 @@ class ProjectBase(BaseModel):
     telegram_chat_id: str | None = None
     workspace_id: uuid.UUID | None = None
     type: str = Field(default="standard")
+    methodology: Methodology = "kanban"
 
 
 class ProjectCreate(ProjectBase):
@@ -27,6 +32,7 @@ class ProjectUpdate(BaseModel):
     end_date: date | None = None
     telegram_chat_id: str | None = None
     type: str | None = None
+    methodology: Methodology | None = None
 
 
 class ProjectResponse(ProjectBase):
