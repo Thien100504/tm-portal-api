@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # OAuth client ID from Google Cloud Console ("Web application"). Empty turns
+    # "Sign in with Google" off. It is public: the browser sends it to Google.
+    GOOGLE_CLIENT_ID: str = ""
 
     # --- AI Integration (NVIDIA / OpenAI) ---
     OPENAI_API_KEY: str = ""

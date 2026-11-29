@@ -20,7 +20,7 @@ async def search_users(
     return await user_manager.search_users(db, q)
 
 
-@router.get("/me", response_model=schemas.UserResponse)
+@router.get("/me", response_model=schemas.MeResponse)
 async def read_users_me(current_user: User = Depends(get_current_active_user)):
     """
     Get the currently logged-in User.
@@ -28,7 +28,7 @@ async def read_users_me(current_user: User = Depends(get_current_active_user)):
     return current_user
 
 
-@router.put("/me", response_model=schemas.UserResponse)
+@router.put("/me", response_model=schemas.MeResponse)
 async def update_users_me(
     user_in: schemas.UserUpdate,
     db: AsyncSession = Depends(get_db),

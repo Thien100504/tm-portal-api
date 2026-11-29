@@ -18,12 +18,26 @@ class User(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    # None for an account created through Google sign-in until it sets a password
+    password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Google's stable account id (the ID token's "sub"); set once the account
+    # signs in with Google
+    google_sub: Mapped[str | None] = mapped_column(
+        String, unique=True, index=True, nullable=True
+    )
     full_name: Mapped[str] = mapped_column(String, nullable=False)
     system_role: Mapped[str] = mapped_column(String, default="user", nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String, nullable=True)
     telegram_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    @property
+    def has_password(self) -> bool:
+        return bool(self.password_hash)
+
+    @property
+    def google_linked(self) -> bool:
+        return bool(self.google_sub)
 
     # Relationships
     owned_projects: Mapped[list[Project]] = relationship(
