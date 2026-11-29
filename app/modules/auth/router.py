@@ -17,6 +17,20 @@ from app.modules.auth.manager import user_manager
 router = APIRouter()
 settings = get_settings()
 
+# BR-AUTH-05: failed sign-ins before an email is locked, for how long, and from
+# how many tries left the page warns
+MAX_FAILED_LOGINS = 5
+LOCKOUT_SECONDS = 900
+WARN_WHEN_LEFT = 2
+
+
+def _locked(seconds_left: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_423_LOCKED,
+        detail="auth.account_locked",
+        headers={"Retry-After": str(max(int(seconds_left), 1))},
+    )
+
 
 def _issue_tokens(user: User) -> dict:
     return {
@@ -56,7 +70,10 @@ async def login(
     Uses form data (compatible with the OAuth2 flow of Swagger UI).
     Note: form_data.username is the email.
 
-    BR-AUTH-05: lock the account for 15 minutes after 5 failed sign-ins in a row.
+    BR-AUTH-05: after MAX_FAILED_LOGINS failed sign-ins in a row the email is
+    locked for LOCKOUT_SECONDS. The page is told how many tries are left
+    (X-Login-Attempts-Left, when few) and, once locked, for how long (Retry-After).
+    Unknown emails are counted the same way, so this reveals no account.
     """
     email = form_data.username
     lockout_key = f"login:failed:{email}"
@@ -65,12 +82,10 @@ async def login(
     try:
         r = aioredis.from_url(settings.REDIS_URL)
         attempts = await r.get(lockout_key)
+        ttl = await r.ttl(lockout_key) if attempts else 0
         await r.aclose()
-        if attempts and int(attempts) >= 5:
-            raise HTTPException(
-                status_code=status.HTTP_423_LOCKED,
-                detail="auth.account_locked",
-            )
+        if attempts and int(attempts) >= MAX_FAILED_LOGINS:
+            raise _locked(ttl)
     except HTTPException:
         raise
     except Exception:
@@ -84,20 +99,30 @@ async def login(
         or not security.verify_password(form_data.password, user.password_hash)
     ):
         # ── Count the failed sign-in ─────────────────────────────────────
+        failed = None
         try:
             r = aioredis.from_url(settings.REDIS_URL)
             # Atomic: SET NX EX for first attempt to avoid incr+expire race
-            set_result = await r.set(lockout_key, 1, nx=True, ex=900)
-            if set_result is None:
-                # Key already exists — just increment (TTL already set)
-                await r.incr(lockout_key)
+            if await r.set(lockout_key, 1, nx=True, ex=LOCKOUT_SECONDS):
+                failed = 1
+            else:
+                failed = int(await r.incr(lockout_key))
+            if failed >= MAX_FAILED_LOGINS:
+                # locked from now on, for the whole lockout time
+                await r.expire(lockout_key, LOCKOUT_SECONDS)
             await r.aclose()
         except Exception:
             pass  # fail-open
+        if failed is not None and failed >= MAX_FAILED_LOGINS:
+            # this was the last try: say so now, not on the next one
+            raise _locked(LOCKOUT_SECONDS)
+        headers = {"WWW-Authenticate": "Bearer"}
+        if failed is not None and MAX_FAILED_LOGINS - failed <= WARN_WHEN_LEFT:
+            headers["X-Login-Attempts-Left"] = str(MAX_FAILED_LOGINS - failed)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="auth.invalid_credentials",
-            headers={"WWW-Authenticate": "Bearer"},
+            headers=headers,
         )
 
     if not user.is_active:
