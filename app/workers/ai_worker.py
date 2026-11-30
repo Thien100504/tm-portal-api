@@ -41,7 +41,17 @@ from datetime import UTC
 from app.models.ai import AIMetric
 from app.modules.ai import llm
 
-client = llm.sync_client()
+_client = None
+
+
+def _llm_client():
+    """Created on first use: importing the worker (tests, tooling) must not need
+    an AI key; the worker itself only runs when one is configured."""
+    global _client
+    if _client is None:
+        _client = llm.sync_client()
+    return _client
+
 
 MODEL_NAME = llm.task_model()
 
@@ -138,7 +148,7 @@ Example:
 
     logger.info(f"Generating breakdown for task {task_id}")
     t0 = _time.monotonic()
-    response = client.chat.completions.create(
+    response = _llm_client().chat.completions.create(
         model=MODEL_NAME,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3,
@@ -303,7 +313,7 @@ Example:
 
     logger.info(f"Generating estimate for task {task_id}")
     t0 = _time.monotonic()
-    response = client.chat.completions.create(
+    response = _llm_client().chat.completions.create(
         model=MODEL_NAME,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3,
