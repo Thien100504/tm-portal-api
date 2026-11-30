@@ -1,8 +1,8 @@
-import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
@@ -82,7 +82,7 @@ async def login(
 
     # ── BR-AUTH-05: check the lockout before querying the DB ───────────
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         attempts = await r.get(lockout_key)
         ttl = await r.ttl(lockout_key) if attempts else 0
         await r.aclose()
@@ -106,7 +106,7 @@ async def login(
         # ── Count the failed sign-in ─────────────────────────────────────
         failed = None
         try:
-            r = aioredis.from_url(settings.REDIS_URL)
+            r = redis_client()
             # Atomic: SET NX EX for first attempt to avoid incr+expire race
             if await r.set(lockout_key, 1, nx=True, ex=LOCKOUT_SECONDS):
                 failed = 1
@@ -137,7 +137,7 @@ async def login(
 
     # ── Successful sign-in → reset the failure counter ────────────────
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         await r.delete(lockout_key)
         await r.aclose()
     except Exception:
@@ -263,7 +263,7 @@ async def refresh_token(
     Use the Refresh Token to obtain a new set of JWTs.
     """
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         is_blacklisted = await r.exists(f"refresh_blacklist:{request.refresh_token}")
         await r.aclose()
     except Exception:

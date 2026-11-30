@@ -94,7 +94,7 @@ def env():
     session.__aexit__ = AsyncMock(return_value=False)
     lookup = AsyncMock(return_value=_user())
     with (
-        patch.object(pr.aioredis, "from_url", return_value=redis),
+        patch.object(pr, "redis_client", return_value=redis),
         patch.object(pr.httpx, "AsyncClient", FakeNotify),
         patch.object(pr, "AsyncSessionLocal", return_value=session),
         patch.object(pr.user_manager, "get_by_email_ci", lookup),

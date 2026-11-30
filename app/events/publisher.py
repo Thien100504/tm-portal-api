@@ -14,6 +14,7 @@ publishes those again. An event is lost only if RabbitMQ and Redis both fail.
 
 import json
 import logging
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -133,10 +134,51 @@ class EventPublisher:
         self.close()
 
 
-def _redis():
-    import redis
+_sync_redis = None
 
-    return redis.Redis.from_url(get_settings().REDIS_URL, socket_timeout=3)
+
+def _redis():
+    """One synchronous client (thread-safe, pooled) for the outbox."""
+    global _sync_redis
+    if _sync_redis is None:
+        import redis
+
+        _sync_redis = redis.Redis.from_url(get_settings().REDIS_URL, socket_timeout=3)
+    return _sync_redis
+
+
+# One RabbitMQ connection per process, opened on first use and kept: opening a
+# BlockingConnection (TCP + AMQP handshake + confirm mode) for every event was
+# the slow part of publishing. pika's BlockingConnection must not be used by two
+# threads at once and publishes run in the threadpool, hence the lock; a broken
+# connection is dropped and the next attempt opens a new one.
+_shared: "EventPublisher | None" = None
+_shared_lock = threading.Lock()
+
+
+def _publish_shared(routing_key: str, payload: dict[str, Any]) -> None:
+    global _shared
+    with _shared_lock:
+        if (
+            _shared is None
+            or _shared._connection is None
+            or not _shared._connection.is_open
+        ):
+            _shared = EventPublisher()
+        try:
+            # answer heartbeats that arrived while the connection was idle
+            if _shared._connection is not None and _shared._connection.is_open:
+                _shared._connection.process_data_events(time_limit=0)
+            _shared.publish(routing_key, payload)
+        except UnroutableError:
+            raise  # the connection is fine: nothing is bound to this key
+        except Exception:
+            try:
+                _shared.close()
+            except Exception:
+                pass
+            _shared = None
+            raise
 
 
 def _to_outbox(routing_key: str, payload: dict[str, Any], reason: str) -> None:
@@ -163,8 +205,7 @@ def publish_reliably(routing_key: str, payload: dict[str, Any]) -> bool:
     reason = ""
     for attempt in range(PUBLISH_ATTEMPTS):
         try:
-            with EventPublisher() as pub:
-                pub.publish(routing_key, payload)
+            _publish_shared(routing_key, payload)
             return True
         except UnroutableError:
             reason = "no queue bound"

@@ -10,9 +10,8 @@ in project data can delete anything by itself.
 import json
 import secrets
 
-import redis.asyncio as aioredis
 
-from app.config import get_settings
+from app.core.redis import redis_client
 
 TTL_SECONDS = 600
 
@@ -24,7 +23,7 @@ def _key(token: str) -> str:
 async def save(action: dict) -> str:
     """Store the action; returns the one-time token for the confirmation card."""
     token = secrets.token_urlsafe(18)
-    client = aioredis.from_url(get_settings().REDIS_URL)
+    client = redis_client()
     try:
         await client.set(_key(token), json.dumps(action), ex=TTL_SECONDS)
     finally:
@@ -34,7 +33,7 @@ async def save(action: dict) -> str:
 
 async def take(token: str) -> dict | None:
     """Read and remove the action in one step, so a token works only once."""
-    client = aioredis.from_url(get_settings().REDIS_URL)
+    client = redis_client()
     try:
         raw = await client.getdel(_key(token))
     finally:

@@ -322,7 +322,7 @@ async def test_password_sign_in_refused_for_google_only_account():
         get=AsyncMock(return_value=None), set=AsyncMock(), aclose=AsyncMock()
     )
     with (
-        patch.object(auth_router.aioredis, "from_url", return_value=redis),
+        patch.object(auth_router, "redis_client", return_value=redis),
         patch.object(
             auth_router.user_manager, "get_by_email", AsyncMock(return_value=user)
         ),

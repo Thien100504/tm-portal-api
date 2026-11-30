@@ -1,6 +1,5 @@
 import logging
 import uuid
-from datetime import UTC
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,49 +191,7 @@ async def delete_task(
             task.project_id, db, current_user
         )
 
-    from datetime import datetime
-
-    from sqlalchemy import delete as sa_delete
-    from sqlalchemy import or_, select
-    from sqlalchemy import update as sa_update
-
-    from app.models.task import Task, TaskDependency
-
-    now = datetime.now(UTC)
-    # The task and its subtasks (deleted with it) must not keep blocking,
-    # or depending on, other tasks
-    subtask_ids = (
-        (
-            await db.execute(
-                select(Task.id).where(
-                    Task.parent_task_id == task_id, Task.is_deleted.is_(False)
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    removed_ids = [task_id, *subtask_ids]
-    await db.execute(
-        sa_delete(TaskDependency).where(
-            or_(
-                TaskDependency.task_id.in_(removed_ids),
-                TaskDependency.depends_on_id.in_(removed_ids),
-            )
-        )
-    )
-    task.is_deleted = True
-    task.deleted_at = now
-    task.deleted_by = current_user.id
-
-    # Cascade soft-delete to subtasks
-    await db.execute(
-        sa_update(Task)
-        .where(Task.parent_task_id == task_id, Task.is_deleted == False)
-        .values(is_deleted=True, deleted_at=now, deleted_by=current_user.id)
-    )
-
-    await db.flush()
+    await task_manager.soft_delete(db, task, current_user.id)
     await db.commit()
 
     await task_events.emit(

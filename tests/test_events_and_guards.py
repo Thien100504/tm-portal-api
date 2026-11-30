@@ -54,7 +54,7 @@ def _publisher_cm(pub):
 
 def test_publish_reliably_success():
     pub = MagicMock()
-    with patch.object(publisher, "EventPublisher", return_value=_publisher_cm(pub)):
+    with patch.object(publisher, "EventPublisher", return_value=pub):
         assert publisher.publish_reliably("task.created", {"a": 1}) is True
     pub.publish.assert_called_once_with("task.created", {"a": 1})
 
@@ -64,7 +64,7 @@ def test_unroutable_event_goes_to_the_outbox_without_retrying():
     pub.publish.side_effect = UnroutableError([])
     r = FakeRedis()
     with (
-        patch.object(publisher, "EventPublisher", return_value=_publisher_cm(pub)),
+        patch.object(publisher, "EventPublisher", return_value=pub),
         patch.object(publisher, "_redis", return_value=r),
     ):
         assert publisher.publish_reliably("task.created", {"a": 1}) is False
@@ -310,7 +310,7 @@ async def test_chat_rate_limit():
     user = SimpleNamespace(id=uuid.uuid4())
     settings = SimpleNamespace(REDIS_URL="redis://x", AI_CHAT_PER_MINUTE=3)
     with (
-        patch.object(limits.aioredis, "from_url", return_value=R()),
+        patch.object(limits, "redis_client", return_value=R()),
         patch.object(limits, "get_settings", return_value=settings),
     ):
         for _ in range(3):
@@ -324,7 +324,7 @@ async def test_chat_rate_limit():
 async def test_chat_rate_limit_lets_messages_through_when_redis_is_down():
     from app.modules.ai import limits
 
-    with patch.object(limits.aioredis, "from_url", side_effect=ConnectionError("down")):
+    with patch.object(limits, "redis_client", side_effect=ConnectionError("down")):
         await limits.chat_rate_limit(SimpleNamespace(id=uuid.uuid4()))
 
 
@@ -611,3 +611,47 @@ def test_tokens_with_a_precise_iat_decode():
 
     payload = decode_token(create_access_token(subject=str(uuid.uuid4())))
     assert payload and isinstance(payload["iat"], float)
+
+
+def test_publisher_connection_is_reused_and_reopened_after_a_failure():
+    pubs = [MagicMock(), MagicMock()]
+    pubs[0]._connection.is_open = True
+    with patch.object(publisher, "EventPublisher", side_effect=pubs) as ep:
+        assert publisher.publish_reliably("task.created", {"n": 1})
+        assert publisher.publish_reliably("task.created", {"n": 2})
+        assert ep.call_count == 1  # one connection for both events
+        pubs[0].publish.side_effect = AMQPConnectionError("lost")
+        assert publisher.publish_reliably("task.created", {"n": 3})
+    assert ep.call_count == 2  # dropped and reopened
+    pubs[0].close.assert_called_once()
+    pubs[1].publish.assert_called_once_with("task.created", {"n": 3})
+
+
+# ── shared Redis pool ──
+
+
+@pytest.mark.asyncio
+async def test_redis_client_shares_one_pool_per_loop():
+    from app.core import redis as core_redis
+
+    a, b = core_redis.redis_client(), core_redis.redis_client()
+    assert a.connection_pool is b.connection_pool  # no new connection per request
+    assert core_redis.redis_client(decode=True).connection_pool is not a.connection_pool
+
+
+@pytest.mark.asyncio
+async def test_task_soft_delete_takes_subtasks_and_links():
+    from app.modules.tasks.manager import task_manager
+
+    task = SimpleNamespace(
+        id=uuid.uuid4(), is_deleted=False, deleted_at=None, deleted_by=None
+    )
+    res = MagicMock()
+    res.scalars.return_value.all.return_value = [uuid.uuid4()]
+    db = MagicMock(execute=AsyncMock(return_value=res), flush=AsyncMock())
+    uid = uuid.uuid4()
+    await task_manager.soft_delete(db, task, uid)
+    sqls = [str(c.args[0]) for c in db.execute.await_args_list]
+    assert any("DELETE FROM task_dependencies" in q for q in sqls)
+    assert any("UPDATE tasks" in q for q in sqls)
+    assert task.is_deleted and task.deleted_by == uid

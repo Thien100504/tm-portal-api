@@ -408,6 +408,47 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
 
         return await super().update(db, db_obj=db_obj, obj_in=obj_in)
 
+    async def soft_delete(
+        self, db: AsyncSession, task: Task, user_id: uuid.UUID
+    ) -> None:
+        """Delete a task and its sub-tasks (restorable). They stop blocking or
+        depending on other tasks: their dependency links are removed."""
+        from datetime import datetime
+
+        from sqlalchemy import delete as sa_delete
+        from sqlalchemy import or_
+
+        now = datetime.now(UTC)
+        subtask_ids = (
+            (
+                await db.execute(
+                    select(Task.id).where(
+                        Task.parent_task_id == task.id, Task.is_deleted.is_(False)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        removed_ids = [task.id, *subtask_ids]
+        await db.execute(
+            sa_delete(TaskDependency).where(
+                or_(
+                    TaskDependency.task_id.in_(removed_ids),
+                    TaskDependency.depends_on_id.in_(removed_ids),
+                )
+            )
+        )
+        task.is_deleted = True
+        task.deleted_at = now
+        task.deleted_by = user_id
+        await db.execute(
+            sa_update(Task)
+            .where(Task.parent_task_id == task.id, Task.is_deleted.is_(False))
+            .values(is_deleted=True, deleted_at=now, deleted_by=user_id)
+        )
+        await db.flush()
+
     async def update_status(
         self, db: AsyncSession, task: Task, new_status: str, override: bool = False
     ) -> Task:

@@ -18,6 +18,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.models.ai import AIMetric
 from app.models.project import Project, ProjectMember
@@ -1058,13 +1059,11 @@ async def chat_with_project(
     # ── CB-1: Cache chat context in Redis (TTL 60s) ────────────────────
     import json as _json
 
-    import redis.asyncio as aioredis
-
     _ctx_cache_key = f"chatctx:{project_id}"
     _ctx_ttl = 60
     _cached_ctx = None
     try:
-        _r = aioredis.from_url(settings.REDIS_URL)
+        _r = redis_client()
         _raw = await _r.get(_ctx_cache_key)
         await _r.aclose()
         if _raw:
@@ -1137,7 +1136,7 @@ async def chat_with_project(
 
         # Cache in Redis
         try:
-            _r = aioredis.from_url(settings.REDIS_URL)
+            _r = redis_client()
             await _r.setex(
                 _ctx_cache_key,
                 _ctx_ttl,
