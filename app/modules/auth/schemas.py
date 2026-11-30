@@ -90,7 +90,8 @@ class ResetPasswordRequest(BaseModel):
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str
+    # optional: the web app's token comes from the HttpOnly cookie
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
