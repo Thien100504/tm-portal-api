@@ -21,7 +21,7 @@ from fastapi import HTTPException
 
 from app.core.redis import redis_client
 from app.config import get_settings
-from app.events.publisher import publish_reliably
+from app.events import outbox
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -121,10 +121,6 @@ async def mark_all_read(db, user_id: uuid.UUID) -> int:
 # ── Write helpers (publish to RabbitMQ → notification worker) ─────
 
 
-def _publish_notification_sync(payload: dict) -> None:
-    publish_reliably("notification.direct", payload)
-
-
 async def push_via_redis(data: dict) -> None:
     """Push notification to Redis for WebSocket delivery (best-effort)."""
     try:
@@ -139,7 +135,7 @@ async def push_via_redis(data: dict) -> None:
 
 
 async def create_and_push(
-    db,  # kept for interface compatibility
+    db,  # the event is written in this session's transaction (outbox)
     *,
     user_id: uuid.UUID,
     title: str | None = None,
@@ -190,8 +186,7 @@ async def create_and_push(
     if event_data:
         payload["data"] = event_data  # type: ignore[assignment]
 
-    from fastapi.concurrency import run_in_threadpool
-
-    await run_in_threadpool(_publish_notification_sync, payload)
+    # published to worker.notify once db commits (app.events.outbox)
+    outbox.enqueue(db, "notification.direct", payload)
 
     return payload

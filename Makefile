@@ -75,14 +75,14 @@ format:
 # Production
 # ─────────────────────────────────────────────
 
-## Build all production containers
+## Build the API image (the production stack pulls the released images)
 build:
-	docker compose --env-file .env -f docker/docker-compose.yml build
+	docker build -f docker/Dockerfile -t tm-portal-api:local .
 
-## Deploy production stack
+## Deploy production stack (images from GHCR; see deploy/README.md)
 deploy:
-	docker compose --env-file .env -f docker/docker-compose.yml up -d
+	docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d
 
 ## Stop production stack
 deploy-down:
-	docker compose --env-file .env -f docker/docker-compose.yml down
+	docker compose --env-file .env -f deploy/docker-compose.prod.yml down

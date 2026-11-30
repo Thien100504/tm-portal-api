@@ -166,14 +166,12 @@ async def scan_time_triggers(
                     await automation_manager.execute_rules(
                         db, task.project_id, trigger, task
                     )
+                    # the reminder event commits with the claim: sent once, never lost
+                    await _remind(db, task, trigger)
                 await db.commit()
             except Exception:
                 logger.exception("Time trigger %s failed for task %s", trigger, task.id)
                 continue
             count += 1
-            try:
-                await _remind(db, task, trigger)
-            except Exception:
-                logger.exception("Reminder %s failed for task %s", trigger, task.id)
         fired[trigger] = count
     return fired

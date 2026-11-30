@@ -156,7 +156,6 @@ async def test_create_and_push():
     from app.modules.notifications import service as svc
 
     with (
-        patch("app.modules.notifications.service._publish_notification_sync"),
         patch(
             "fastapi.concurrency.run_in_threadpool", new_callable=AsyncMock
         ) as mock_threadpool,

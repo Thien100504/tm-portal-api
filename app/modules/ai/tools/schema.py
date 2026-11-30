@@ -169,7 +169,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "complete_sprint",
-            "description": "Complete the active sprint. Unfinished tasks go to the backlog, or to another sprint when target_sprint_id is given.",
+            "description": "Ask to complete the active sprint. Unfinished tasks go to the backlog, or to another sprint when target_sprint_id is given. The app then shows the user a confirmation card; nothing changes until the user presses Complete on it.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -271,8 +271,10 @@ TOOLS_SCHEMA = [
         "function": {
             "name": "complete_phase",
             "description": (
-                "Complete the phase in progress. It completes only when all its tasks are "
-                "done. Set override=true ONLY after the user explicitly said to complete it anyway."
+                "Ask to complete the phase in progress. It completes only when all its tasks are "
+                "done. Set override=true ONLY after the user explicitly said to complete it anyway. "
+                "The app then shows the user a confirmation card; nothing changes until the user "
+                "presses Complete on it."
             ),
             "parameters": {
                 "type": "object",

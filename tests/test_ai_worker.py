@@ -78,14 +78,12 @@ def _parent(**kw):
 
 
 @pytest.fixture
-def jobs():
-    publish = MagicMock(return_value=True)
+def jobs(outbox_events):
     with (
-        patch("app.events.publisher.publish_reliably", publish),
         patch.object(w, "_record_metric", AsyncMock(return_value="metric-1")) as metric,
         patch.object(w, "notify_clients", AsyncMock()) as notify,
     ):
-        yield SimpleNamespace(publish=publish, metric=metric, notify=notify)
+        yield SimpleNamespace(events=outbox_events, metric=metric, notify=notify)
 
 
 def test_importing_the_worker_needs_no_ai_key():
@@ -114,7 +112,8 @@ async def test_breakdown_creates_subtasks_under_the_parent(jobs):
     assert len(created) == w.MAX_AI_SUBTASKS  # capped
     assert all(t.sprint_id == parent.sprint_id and t.status == "todo" for t in created)
     assert [t.position for t in created][:2] == [5, 6]  # after the column's last task
-    assert jobs.publish.call_count == w.MAX_AI_SUBTASKS
+    # one task.created per subtask, queued in the transaction that creates them
+    assert [k for k, _ in jobs.events] == ["task.created"] * w.MAX_AI_SUBTASKS
     out = jobs.metric.await_args.kwargs
     assert (
         out["feature"] == "breakdown"
@@ -148,7 +147,7 @@ async def test_breakdown_stops_when_the_parent_is_gone(jobs):
         patch.object(w, "AsyncSessionLocal", return_value=session),
     ):
         await w._do_ai_breakdown(str(uuid.uuid4()), "x", "", str(uuid.uuid4()), None)
-    assert not session.added and not jobs.publish.called and not jobs.notify.called
+    assert not session.added and not jobs.events and not jobs.notify.called
 
 
 @pytest.mark.asyncio
@@ -162,22 +161,21 @@ async def test_breakdown_rejects_a_reply_that_is_not_a_list(jobs):
 
 @pytest.mark.asyncio
 async def test_breakdown_lock_skips_a_duplicate_job():
-    r = MagicMock()
-    r.set.return_value = False
+    r = MagicMock(set=AsyncMock(return_value=False), delete=AsyncMock())
     with (
-        patch("redis.from_url", return_value=r),
+        patch.object(w, "redis_client", return_value=r),
         patch.object(w, "_do_ai_breakdown", AsyncMock()) as run,
     ):
         await w.process_ai_breakdown({"task_id": "t1"})
     run.assert_not_awaited()
     r.set.return_value = True
     with (
-        patch("redis.from_url", return_value=r),
+        patch.object(w, "redis_client", return_value=r),
         patch.object(w, "_do_ai_breakdown", AsyncMock()) as run,
     ):
         await w.process_ai_breakdown({"task_id": "t1", "title": "x"})
     run.assert_awaited_once()
-    r.delete.assert_called_with("ai_breakdown_lock:t1")
+    r.delete.assert_awaited_with("ai_breakdown_lock:t1")
 
 
 @pytest.mark.asyncio
@@ -210,14 +208,15 @@ async def test_estimate_refuses_non_fibonacci(jobs):
 
 @pytest.mark.asyncio
 async def test_notify_clients_nudges_the_project_board():
-    r = MagicMock(publish=AsyncMock(), aclose=AsyncMock())
-    with patch.object(w.redis, "from_url", return_value=r):
+    r = MagicMock(publish=AsyncMock())
+    with patch.object(w, "redis_client", return_value=r) as pooled:
         await w.notify_clients("p1", "a1", ai_result={"feature": "estimate"})
     channel, body = r.publish.await_args.args
     assert (
         channel == "ws:projects:p1"
         and json.loads(body)["ai_result"]["feature"] == "estimate"
     )
+    pooled.assert_called_once_with(decode=True)  # the shared pool, not a new client
 
 
 @pytest.mark.asyncio
@@ -242,40 +241,97 @@ def _deliver(key="task.ai.estimate"):
     return SimpleNamespace(routing_key=key, delivery_tag=7)
 
 
-def test_on_message_acks_after_the_job_and_nacks_failures():
-    loop = MagicMock()
-    ch = MagicMock()
+def _props(headers=None, cid=None):
+    return SimpleNamespace(correlation_id=cid, headers=headers)
+
+
+def _parked(ch):
+    """(queue, headers) of what was republished to a retry or dead queue."""
+    return [
+        (c.kwargs["routing_key"], c.kwargs["properties"].headers)
+        for c in ch.basic_publish.call_args_list
+    ]
+
+
+def test_on_message_runs_the_job_and_acks():
+    loop, ch = MagicMock(), MagicMock()
     with (
         patch.object(w, "_worker_loop", loop),
         patch.object(w, "process_ai_estimate", MagicMock(return_value="coro")),
     ):
-        w.on_message(
-            ch,
-            _deliver(),
-            SimpleNamespace(correlation_id=None),
-            json.dumps({"task_id": "t"}).encode(),
-        )
+        w.on_message(ch, _deliver(), _props(), json.dumps({"task_id": "t"}).encode())
     loop.run_until_complete.assert_called_once_with("coro")
     ch.basic_ack.assert_called_once_with(delivery_tag=7)
+    assert _parked(ch) == []
 
-    ch = MagicMock()
-    with patch.object(w, "_worker_loop", loop):
-        w.on_message(ch, _deliver(), SimpleNamespace(correlation_id=None), b"{not json")
-    ch.basic_nack.assert_called_once_with(delivery_tag=7, requeue=False)
 
-    ch = MagicMock()
-    loop.run_until_complete.side_effect = RuntimeError("llm down")
+def test_a_temporary_failure_is_retried_later_not_dropped():
+    loop, ch = MagicMock(), MagicMock()
+    loop.run_until_complete.side_effect = RuntimeError("llm timeout")
     with (
         patch.object(w, "_worker_loop", loop),
         patch.object(w, "process_ai_breakdown", MagicMock()),
     ):
+        w.on_message(ch, _deliver("task.ai.breakdown"), _props(cid="c1"), b"{}")
+    ((queue, headers),) = _parked(ch)
+    assert queue == "ai_queue.retry.1"
+    assert headers["x-attempt"] == 1 and headers["x-routing-key"] == "task.ai.breakdown"
+    ch.basic_ack.assert_called_once_with(delivery_tag=7)
+    ch.basic_nack.assert_not_called()
+
+
+def test_a_job_back_from_retry_keeps_its_kind_then_goes_to_dead_after_the_last_try():
+    loop, ch = MagicMock(), MagicMock()
+    loop.run_until_complete.side_effect = RuntimeError("still down")
+    estimate = MagicMock()
+    last = len(w.RETRY_DELAYS)
+    with (
+        patch.object(w, "_worker_loop", loop),
+        patch.object(w, "process_ai_estimate", estimate),
+    ):
         w.on_message(
             ch,
-            _deliver("task.ai.breakdown"),
-            SimpleNamespace(correlation_id="c1"),
+            _deliver("ai_queue"),  # dead-lettered back from the retry queue
+            _props({"x-attempt": last, "x-routing-key": "task.ai.estimate"}),
             b"{}",
         )
-    ch.basic_nack.assert_called_once_with(delivery_tag=7, requeue=False)
+    estimate.assert_called_once()  # routed by the original key
+    ((queue, headers),) = _parked(ch)
+    assert queue == "ai_queue.dead" and "still down" in headers["x-reason"]
+
+
+def test_an_unusable_answer_goes_to_dead_at_once():
+    loop, ch = MagicMock(), MagicMock()
+    loop.run_until_complete.side_effect = ValueError("story points must be Fibonacci")
+    with (
+        patch.object(w, "_worker_loop", loop),
+        patch.object(w, "process_ai_estimate", MagicMock()),
+    ):
+        w.on_message(ch, _deliver(), _props(), b"{}")
+    ((queue, headers),) = _parked(ch)
+    assert queue == "ai_queue.dead" and "Fibonacci" in headers["x-reason"]
+
+
+def test_invalid_json_is_kept_in_dead():
+    ch = MagicMock()
+    with patch.object(w, "_worker_loop", MagicMock()):
+        w.on_message(ch, _deliver(), _props(), b"{not json")
+    ((queue, headers),) = _parked(ch)
+    assert queue == "ai_queue.dead" and headers["x-reason"] == "invalid JSON"
+    assert ch.basic_publish.call_args.kwargs["body"] == b"{not json"
+    ch.basic_ack.assert_called_once_with(delivery_tag=7)
+
+
+def test_a_job_that_cannot_be_parked_is_requeued():
+    loop, ch = MagicMock(), MagicMock()
+    loop.run_until_complete.side_effect = RuntimeError("llm down")
+    ch.basic_publish.side_effect = RuntimeError("channel closed")
+    with (
+        patch.object(w, "_worker_loop", loop),
+        patch.object(w, "process_ai_breakdown", MagicMock()),
+    ):
+        w.on_message(ch, _deliver("task.ai.breakdown"), _props(), b"{}")
+    ch.basic_nack.assert_called_once_with(delivery_tag=7, requeue=True)
     ch.basic_ack.assert_not_called()
 
 
@@ -292,7 +348,17 @@ def test_main_declares_its_queue_and_stops_on_signal():
         patch.object(w.signal, "signal"),
     ):
         w.main()
-    channel.queue_declare.assert_called_once_with(queue="ai_queue", durable=True)
+    declared = {
+        c.kwargs["queue"]: c.kwargs.get("arguments")
+        for c in channel.queue_declare.call_args_list
+    }
+    assert declared["ai_queue"] is None  # unchanged: RabbitMQ refuses new arguments
+    assert declared["ai_queue.retry.1"] == {
+        "x-message-ttl": w.RETRY_DELAYS[0] * 1000,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "ai_queue",
+    }
+    assert "ai_queue.dead" in declared
     channel.queue_bind.assert_called_once_with(
         exchange="task_manager", queue="ai_queue", routing_key="task.ai.*"
     )

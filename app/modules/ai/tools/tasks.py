@@ -117,16 +117,16 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
         phase_id=phase_id,
         sprint_id=sprint_id,
     )
+    background = BackgroundTasks()
     async with _write(db):
         task = await task_manager.create_task(db, task_in, creator_id=user.id)
         await db.flush()
         await automation_manager.execute_rules(
             db, task.project_id, "task.created", task
         )
-    await db.refresh(task)
-
-    background = BackgroundTasks()
-    await task_events.emit(db, background, "task.created", task, actor=user)
+        await db.refresh(task)
+        # in the write block: the events (outbox) commit with the task
+        await task_events.emit(db, background, "task.created", task, actor=user)
     await background()
 
     who = ""
@@ -210,12 +210,21 @@ async def _update_task(db, args, project_id, user, features, methodology=None, *
                     )
                 else:
                     task.assignee_id = None
-        await db.refresh(task)
-        await task_events.emit(
-            db, background, "task.updated", task, actor=user, extra={"changes": changes}
-        )
-        if assign and task.assignee_id:
-            await task_events.emit(db, background, "task.assigned", task, actor=user)
+            await db.flush()
+            await db.refresh(task)
+            # in the write block: the events (outbox) commit with the change
+            await task_events.emit(
+                db,
+                background,
+                "task.updated",
+                task,
+                actor=user,
+                extra={"changes": changes},
+            )
+            if assign and task.assignee_id:
+                await task_events.emit(
+                    db, background, "task.assigned", task, actor=user
+                )
 
     # The same path as moving the card: board rules, automation rules, events,
     # notifications. Raises (nothing changed) when the board rules refuse.

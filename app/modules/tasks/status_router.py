@@ -146,7 +146,6 @@ async def update_task_position(
     )
     await db.flush()
     await db.refresh(task)
-    await db.commit()
 
     # the status change already told everyone; a reorder alone still needs a refresh
     if not status_changed:
@@ -158,6 +157,8 @@ async def update_task_position(
             actor=current_user,
             extra={"changes": {"position": "Updated"}},
         )
+    # the events (outbox) commit together with the change
+    await db.commit()
     return task
 
 
@@ -184,7 +185,6 @@ async def assign_task(
 
     await db.flush()
     await db.refresh(task)
-    await db.commit()
 
     if task.assignee_id:
         await task_events.emit(
@@ -208,11 +208,11 @@ async def assign_task(
                 entity_id=task.id,
                 project_id=task.project_id,
             )
-            await db.commit()
     else:
         await task_events.emit(
             db, background_tasks, "task.updated", task, actor=current_user
         )
-
+    # the events (outbox) commit together with the change
+    await db.commit()
     await db.refresh(task)
     return task
