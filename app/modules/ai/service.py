@@ -1265,6 +1265,10 @@ async def run_chat(
         model = llm.chat_model()
 
         for round_no in range(llm.MAX_TOOL_ROUNDS + 1):
+            # End the transaction before waiting on the model, so the request's
+            # pool connection is free while the LLM answers (often seconds);
+            # objects stay usable (expire_on_commit=False)
+            await db.commit()
             # The last round gets no tools, so the model has to answer in words
             extra = {"tools": tools} if round_no < llm.MAX_TOOL_ROUNDS else {}
             stream = await client.chat.completions.create(
