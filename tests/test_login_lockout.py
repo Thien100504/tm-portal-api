@@ -53,7 +53,7 @@ def _user():
 async def _login(redis, password_ok=False, user=True):
     form = OAuth2PasswordRequestForm(username=EMAIL, password="Whatever1")
     with (
-        patch.object(auth_router.aioredis, "from_url", return_value=redis),
+        patch.object(auth_router, "redis_client", return_value=redis),
         patch.object(
             auth_router.user_manager,
             "get_by_email",

@@ -1,8 +1,16 @@
-import redis.asyncio as aioredis
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    HTTPException,
+    Response,
+    status,
+)
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
@@ -34,13 +42,33 @@ def _locked(seconds_left: int) -> HTTPException:
     )
 
 
-def _issue_tokens(user: User) -> dict:
-    return {
+# The browser keeps the refresh token in this cookie: HttpOnly (page scripts,
+# so an XSS, cannot read it), SameSite=Strict (never sent by another site, so
+# no CSRF), Secure in production, and only sent to /api/v1/auth. The token is
+# still in the JSON body for other clients (scripts, tests); the web app no
+# longer stores it.
+REFRESH_COOKIE = "tm_refresh"
+REFRESH_COOKIE_PATH = "/api/v1/auth"
+
+
+def _issue_tokens(user: User, response: Response | None = None) -> dict:
+    tokens = {
         "access_token": security.create_access_token(user.id),
         "refresh_token": security.create_refresh_token(user.id),
         "token_type": "bearer",
         "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     }
+    if response is not None:
+        response.set_cookie(
+            REFRESH_COOKIE,
+            tokens["refresh_token"],
+            max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+            path=REFRESH_COOKIE_PATH,
+            httponly=True,
+            secure=settings.ENVIRONMENT == "production",
+            samesite="strict",
+        )
+    return tokens
 
 
 @router.post(
@@ -66,6 +94,7 @@ async def register(user_in: schemas.UserCreate, db: AsyncSession = Depends(get_d
 async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
+    response: Response = None,
 ):
     """
     Sign in with email and password to get an access token and a refresh token.
@@ -82,7 +111,7 @@ async def login(
 
     # ── BR-AUTH-05: check the lockout before querying the DB ───────────
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         attempts = await r.get(lockout_key)
         ttl = await r.ttl(lockout_key) if attempts else 0
         await r.aclose()
@@ -106,7 +135,7 @@ async def login(
         # ── Count the failed sign-in ─────────────────────────────────────
         failed = None
         try:
-            r = aioredis.from_url(settings.REDIS_URL)
+            r = redis_client()
             # Atomic: SET NX EX for first attempt to avoid incr+expire race
             if await r.set(lockout_key, 1, nx=True, ex=LOCKOUT_SECONDS):
                 failed = 1
@@ -137,13 +166,13 @@ async def login(
 
     # ── Successful sign-in → reset the failure counter ────────────────
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         await r.delete(lockout_key)
         await r.aclose()
     except Exception:
         pass  # fail-open
 
-    return _issue_tokens(user)
+    return _issue_tokens(user, response)
 
 
 @router.get("/providers", response_model=schemas.AuthProvidersResponse)
@@ -174,7 +203,9 @@ async def verify_google_credential(credential: str) -> google.GoogleIdentity:
 
 @router.post("/google", response_model=schemas.TokenResponse)
 async def google_login(
-    body: schemas.GoogleLoginRequest, db: AsyncSession = Depends(get_db)
+    body: schemas.GoogleLoginRequest,
+    db: AsyncSession = Depends(get_db),
+    response: Response = None,
 ):
     """
     Sign in or sign up with a Google ID token (Google Identity Services).
@@ -223,7 +254,7 @@ async def google_login(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="auth.inactive_user"
         )
-    return _issue_tokens(user)
+    return _issue_tokens(user, response)
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
@@ -257,13 +288,21 @@ async def reset_password(
 
 @router.post("/refresh", response_model=schemas.TokenResponse)
 async def refresh_token(
-    request: schemas.RefreshTokenRequest, db: AsyncSession = Depends(get_db)
+    request: schemas.RefreshTokenRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    response: Response = None,
+    tm_refresh: str | None = Cookie(None),
 ):
     """
-    Use the Refresh Token to obtain a new set of JWTs.
+    Use the Refresh Token to obtain a new set of JWTs. The web app sends none:
+    its token comes from the HttpOnly cookie; other clients send it in the body.
     """
+    token = (request.refresh_token if request else None) or tm_refresh
+    if not token:
+        raise HTTPException(status_code=401, detail="auth.invalid_token")
+    request = schemas.RefreshTokenRequest(refresh_token=token)
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         is_blacklisted = await r.exists(f"refresh_blacklist:{request.refresh_token}")
         await r.aclose()
     except Exception:
@@ -314,13 +353,15 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="auth.invalid_token",
         )
-    return _issue_tokens(user)
+    return _issue_tokens(user, response)
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(
     body: schemas.LogoutRequest | None = None,
     token: str | None = Depends(optional_oauth2_scheme),
+    response: Response = None,
+    tm_refresh: str | None = Cookie(None),
 ):
     """
     Log out — blacklist the current access token (if sent) and the refresh token
@@ -330,8 +371,11 @@ async def logout(
         payload = security.decode_token(token)
         if payload:
             await blacklist_token(token, payload)
-    if body and body.refresh_token:
-        refresh_payload = security.decode_token(body.refresh_token)
-        if refresh_payload.get("type") == "refresh":
-            await blacklist_token(body.refresh_token, refresh_payload)
+    refresh = (body.refresh_token if body else None) or tm_refresh
+    if refresh:
+        refresh_payload = security.decode_token(refresh)
+        if refresh_payload and refresh_payload.get("type") == "refresh":
+            await blacklist_token(refresh, refresh_payload)
+    if response is not None:
+        response.delete_cookie(REFRESH_COOKIE, path=REFRESH_COOKIE_PATH)
     return {"detail": "auth.logged_out"}

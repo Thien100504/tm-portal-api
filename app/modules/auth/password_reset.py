@@ -17,9 +17,9 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
-import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.models.user import User
@@ -119,7 +119,7 @@ async def request_reset(email: str, lang: str = "vi") -> None:
     response (background task), so timing does not reveal whether it exists."""
     email = email.strip().lower()
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         try:
             rate_key = f"pwreset:rate:{email}"
             count = await r.incr(rate_key)
@@ -168,7 +168,7 @@ async def request_reset(email: str, lang: str = "vi") -> None:
 
 async def consume_token(token: str) -> UUID | None:
     """The user of a valid reset token, which is used up; None if invalid/expired."""
-    r = aioredis.from_url(settings.REDIS_URL)
+    r = redis_client()
     try:
         user_id = await r.getdel(_token_key(token))
         if user_id is None:
@@ -187,7 +187,7 @@ async def set_new_password(db: AsyncSession, user: User, password: str) -> None:
     await db.commit()
     # a lockout from earlier wrong passwords no longer applies
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         await r.delete(f"login:failed:{user.email}")
         await r.aclose()
     except Exception:

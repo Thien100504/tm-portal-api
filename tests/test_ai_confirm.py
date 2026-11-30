@@ -9,6 +9,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.ai import chat_router, pending_actions, tools
+from app.modules.automation.manager import automation_manager
+from app.modules.tasks.manager import task_manager
 
 PROJECT = uuid.uuid4()
 SESSION = uuid.uuid4()
@@ -50,7 +52,7 @@ async def test_delete_tool_stores_a_pending_action_and_deletes_nothing():
     with (
         _allowed(),
         patch.object(
-            tools.task_manager,
+            task_manager,
             "get_by_id",
             AsyncMock(side_effect=lambda _db, i: by_id.get(str(i))),
         ),
@@ -96,8 +98,8 @@ async def test_delete_rule_also_waits_for_the_card():
     delete = AsyncMock()
     with (
         _allowed(),
-        patch.object(tools.automation_manager, "get", AsyncMock(return_value=rule)),
-        patch.object(tools.automation_manager, "delete", delete),
+        patch.object(automation_manager, "get", AsyncMock(return_value=rule)),
+        patch.object(automation_manager, "delete", delete),
         patch.object(pending_actions, "save", save),
     ):
         out = await tools.dispatch_tool_call(
@@ -230,7 +232,7 @@ async def test_confirmed_delete_is_soft_and_stays_in_the_project():
     with (
         _allowed(),
         patch.object(
-            tools.task_manager,
+            task_manager,
             "get_by_id",
             AsyncMock(side_effect=lambda _db, i: by_id.get(str(i))),
         ),
@@ -263,7 +265,7 @@ class _FakeRedis:
 
 @pytest.mark.asyncio
 async def test_a_token_works_once_and_expires():
-    with patch.object(pending_actions.aioredis, "from_url", return_value=_FakeRedis()):
+    with patch.object(pending_actions, "redis_client", return_value=_FakeRedis()):
         token = await pending_actions.save({"kind": "delete_tasks"})
         assert _FakeRedis.store[f"ai:pending:{token}"][1] == pending_actions.TTL_SECONDS
         assert await pending_actions.take(token) == {"kind": "delete_tasks"}

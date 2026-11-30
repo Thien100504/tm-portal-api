@@ -14,6 +14,14 @@ from app.modules.tasks import schemas
 from app.modules.tasks.manager import task_manager
 
 tasks_router = importlib.import_module("app.modules.tasks.router")
+status_router = importlib.import_module("app.modules.tasks.status_router")
+ROUTER_MODULES = [
+    tasks_router,
+    status_router,
+    importlib.import_module("app.modules.tasks.comments_router"),
+    importlib.import_module("app.modules.tasks.dependency_router"),
+    importlib.import_module("app.modules.tasks.ai_router"),
+]
 FORBIDDEN = HTTPException(status_code=403, detail="project.missing_permission")
 
 REQUIRED = {
@@ -31,16 +39,21 @@ REQUIRED = {
 READ_OR_COMMENT = ["get_tasks", "get_task", "get_comments", "add_comment"]
 
 
+def _endpoint(name):
+    """The endpoint function, whichever tasks router module defines it."""
+    return next(getattr(m, name) for m in ROUTER_MODULES if hasattr(m, name))
+
+
 @pytest.mark.parametrize("endpoint, code", REQUIRED.items())
 def test_changing_endpoints_check_the_task_permission(endpoint, code):
-    src = inspect.getsource(getattr(tasks_router, endpoint))
+    src = inspect.getsource(_endpoint(endpoint))
     assert f'require_project_permission("{code}")' in src
     assert "get_project_access(" not in src
 
 
 @pytest.mark.parametrize("endpoint", READ_OR_COMMENT)
 def test_reading_and_commenting_only_need_project_access(endpoint):
-    src = inspect.getsource(getattr(tasks_router, endpoint))
+    src = inspect.getsource(_endpoint(endpoint))
     assert "get_project_access(" in src
     assert not re.search(r'require_project_permission\("task\.(create|update)"\)', src)
 
@@ -84,12 +97,12 @@ async def test_status_override_needs_project_settings(is_pm, allowed):
     with (
         patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock()),
         ),
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=is_pm),
         ),
@@ -102,13 +115,13 @@ async def test_status_override_needs_project_settings(is_pm, allowed):
         body = schemas.TaskStatusUpdate(status="done", override=True)
         if allowed:
             with pytest.raises(RuntimeError):
-                await tasks_router.update_task_status(
+                await status_router.update_task_status(
                     task.id, body, MagicMock(), db, _user()
                 )
             move.assert_awaited_once()
         else:
             with pytest.raises(HTTPException) as exc:
-                await tasks_router.update_task_status(
+                await status_router.update_task_status(
                     task.id, body, MagicMock(), db, _user()
                 )
             assert exc.value.detail == "auth.only_pm_override"
@@ -119,7 +132,7 @@ async def test_status_override_needs_project_settings(is_pm, allowed):
 
 
 def test_bulk_status_checks_the_task_permission():
-    src = inspect.getsource(tasks_router.bulk_update_task_status)
+    src = inspect.getsource(status_router.bulk_update_task_status)
     assert 'require_project_permission("task.update")' in src
 
 
@@ -151,23 +164,25 @@ async def test_bulk_status_moves_what_it_can_and_reports_the_rest():
             new=AsyncMock(side_effect=lambda _db, i: tasks.get(i)),
         ),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=permission),
         ),
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=False),
         ),
         patch.object(
-            tasks_router, "_change_status", new=AsyncMock(side_effect=change)
+            status_router, "_change_status", new=AsyncMock(side_effect=change)
         ) as move,
     ):
         body = schemas.TaskBulkStatusUpdate(
             task_ids=[ok.id, refused.id, forbidden.id, missing, ok.id], status="done"
         )
-        res = await tasks_router.bulk_update_task_status(body, MagicMock(), db, _user())
+        res = await status_router.bulk_update_task_status(
+            body, MagicMock(), db, _user()
+        )
 
     assert res.moved == [ok.id]
     assert {(f.id, f.detail) for f in res.failed} == {
@@ -187,19 +202,19 @@ async def test_bulk_status_overrides_blockers_only_for_project_managers(is_pm):
     with (
         patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock()),
         ),
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=is_pm),
         ),
-        patch.object(tasks_router, "_change_status", new=AsyncMock()) as move,
+        patch.object(status_router, "_change_status", new=AsyncMock()) as move,
     ):
         body = schemas.TaskBulkStatusUpdate(task_ids=[task.id], status="in_progress")
-        await tasks_router.bulk_update_task_status(
+        await status_router.bulk_update_task_status(
             body, MagicMock(), _bulk_db(), _user()
         )
     assert move.await_args.args[4] is is_pm  # override flag, same rule as one drag
@@ -210,10 +225,10 @@ async def test_bulk_status_skips_tasks_already_there():
     task = _task()  # status todo
     with (
         patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
-        patch.object(tasks_router, "_change_status", new=AsyncMock()) as move,
+        patch.object(status_router, "_change_status", new=AsyncMock()) as move,
     ):
         body = schemas.TaskBulkStatusUpdate(task_ids=[task.id], status="todo")
-        res = await tasks_router.bulk_update_task_status(
+        res = await status_router.bulk_update_task_status(
             body, MagicMock(), _bulk_db(), _user()
         )
     assert res.moved == [task.id] and not res.failed

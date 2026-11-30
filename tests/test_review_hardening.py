@@ -19,7 +19,11 @@ from app.modules.notifications import service as notification_service
 from app.modules.websocket import router as ws_router
 
 auth_router = importlib.import_module("app.modules.auth.router")
-GOOD = {"SECRET_KEY": "k" * 48, "INTERNAL_API_TOKEN": "t" * 32}
+GOOD = {
+    "SECRET_KEY": "k" * 48,
+    "INTERNAL_API_TOKEN": "t" * 32,
+    "ADMIN_PASSWORD": "a-real-admin-pass",
+}
 
 # ── production refuses the example secrets ────────────────────────────
 
@@ -30,6 +34,7 @@ GOOD = {"SECRET_KEY": "k" * 48, "INTERNAL_API_TOKEN": "t" * 32}
         {"SECRET_KEY": DEFAULT_SECRET_KEY},
         {"SECRET_KEY": "too-short"},
         {"INTERNAL_API_TOKEN": ""},
+        {"ADMIN_PASSWORD": "Admin@123456"},
     ],
 )
 def test_production_refuses_weak_secrets(override):
@@ -76,7 +81,7 @@ async def test_login_while_redis_is_down(closed):
     user = SimpleNamespace(id=uuid.uuid4(), password_hash="h", is_active=True)
     form = OAuth2PasswordRequestForm(username="lan@example.com", password="Right123")
     with (
-        patch.object(auth_router.aioredis, "from_url", return_value=_broken_redis()),
+        patch.object(auth_router, "redis_client", return_value=_broken_redis()),
         patch.object(
             auth_router.user_manager, "get_by_email", AsyncMock(return_value=user)
         ),
@@ -100,7 +105,7 @@ async def test_login_while_redis_is_down(closed):
 @pytest.mark.asyncio
 async def test_refresh_while_redis_is_down_is_refused_in_production():
     with (
-        patch.object(auth_router.aioredis, "from_url", return_value=_broken_redis()),
+        patch.object(auth_router, "redis_client", return_value=_broken_redis()),
         patch.object(
             type(auth_router.settings), "AUTH_FAIL_CLOSED", property(lambda s: True)
         ),
@@ -118,7 +123,7 @@ async def test_single_use_refresh_token_while_redis_is_down(closed, expected):
     payload = {"exp": 9_999_999_999}
     settings = SimpleNamespace(REDIS_URL="redis://x", AUTH_FAIL_CLOSED=closed)
     with (
-        patch.object(deps.aioredis, "from_url", return_value=_broken_redis()),
+        patch.object(deps, "redis_client", return_value=_broken_redis()),
         patch.object(deps, "get_settings", return_value=settings),
     ):
         if expected == 503:
@@ -168,10 +173,12 @@ def test_ws_closes_on_a_bad_first_message(ws_app):
     assert msg["type"] == "websocket.close" and msg["code"] == 1008
 
 
-def test_ws_still_accepts_the_old_query_token_for_now(ws_app):
+def test_ws_query_token_is_no_longer_accepted(ws_app):
+    """?token= would put the token in access logs: only the first message counts."""
     with ws_app.websocket_connect("/ws/global?token=good") as ws:
         ws.send_text("ping")
-        assert ws.receive_text() == "pong"
+        msg = ws.receive()
+    assert msg["type"] == "websocket.close" and msg["code"] == 1008
 
 
 # ── notifications live in worker.notify's own database ────────────────

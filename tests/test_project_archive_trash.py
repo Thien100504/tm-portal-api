@@ -16,6 +16,7 @@ from app.modules.projects.manager import TRASH_DAYS, project_manager
 
 projects_router = importlib.import_module("app.modules.projects.router")
 tasks_router = importlib.import_module("app.modules.tasks.router")
+comments_router = importlib.import_module("app.modules.tasks.comments_router")
 
 
 def _project(**kw):
@@ -81,16 +82,16 @@ async def test_no_comment_in_an_archived_project():
     task = SimpleNamespace(id=uuid.uuid4(), project_id=uuid.uuid4(), is_deleted=False)
     with (
         patch.object(
-            tasks_router.task_manager, "get_by_id", AsyncMock(return_value=task)
+            comments_router.task_manager, "get_by_id", AsyncMock(return_value=task)
         ),
         patch.object(
-            tasks_router,
+            comments_router,
             "get_project_access",
             AsyncMock(return_value=_project(status="archived")),
         ),
     ):
         with pytest.raises(HTTPException) as exc:
-            await tasks_router.add_comment(
+            await comments_router.add_comment(
                 task.id,
                 SimpleNamespace(content="hi"),
                 MagicMock(),

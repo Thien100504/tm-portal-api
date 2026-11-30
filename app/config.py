@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # the example value: refused when ENVIRONMENT=production
 DEFAULT_SECRET_KEY = "super-secret-change-me-in-production"
+DEFAULT_ADMIN_PASSWORD = "Admin@123456"
 
 
 class Settings(BaseSettings):
@@ -83,7 +84,10 @@ class Settings(BaseSettings):
 
     # --- Default admin (GAP-05) ---
     ADMIN_EMAIL: str = "admin@taskmanager.local"
-    ADMIN_PASSWORD: str = "Admin@123456"
+    # Example value for a local dev database only: the first admin account is
+    # created with it. Production refuses to start with it (see
+    # _production_secrets) and the prod compose requires ADMIN_PASSWORD to be set.
+    ADMIN_PASSWORD: str = DEFAULT_ADMIN_PASSWORD
 
     # --- Logging ---
     LOG_LEVEL: str = "INFO"
@@ -115,6 +119,8 @@ class Settings(BaseSettings):
             problems.append("SECRET_KEY must be a random value of 32+ characters")
         if len(self.INTERNAL_API_TOKEN) < 24:
             problems.append("INTERNAL_API_TOKEN must be set (24+ characters)")
+        if self.ADMIN_PASSWORD == DEFAULT_ADMIN_PASSWORD:
+            problems.append("ADMIN_PASSWORD must not be the example value")
         if problems:
             raise ValueError("ENVIRONMENT=production: " + "; ".join(problems))
         return self

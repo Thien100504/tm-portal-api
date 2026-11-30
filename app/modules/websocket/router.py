@@ -19,16 +19,16 @@ AUTH_TIMEOUT = 10
 RECHECK_SECONDS = 60
 
 
-async def _authenticate(websocket: WebSocket, token: str | None):
+async def _authenticate(websocket: WebSocket):
     """The user of a new connection, or None (the connection is then closed).
 
     The page sends the access token in its first message, so the token never
-    appears in a URL (proxy / access logs). ?token= is still accepted for pages
-    loaded before this release; it will be removed.
+    appears in a URL (proxy / access logs). ?token= is no longer accepted.
     Returns (user, accepted, token): accepted tells whether accept() was
     already called; the token is kept to check the connection again later.
     """
     accepted = False
+    token = None
     if not token:
         await websocket.accept()
         accepted = True
@@ -90,14 +90,13 @@ async def _serve(
 @router.websocket("/global")
 async def global_websocket_endpoint(
     websocket: WebSocket,
-    token: str | None = None,
 ):
     """
     Global WebSocket endpoint for real-time app-wide notifications.
     Auth: the first message is {"type": "auth", "token": "<access token>"}.
     Receives: personal notifications (not project specific).
     """
-    user, accepted, token = await _authenticate(websocket, token)
+    user, accepted, token = await _authenticate(websocket)
     if user is None:
         return
 
@@ -118,7 +117,6 @@ async def global_websocket_endpoint(
 async def websocket_endpoint(
     websocket: WebSocket,
     project_id: uuid.UUID,
-    token: str | None = None,
 ):
     """
     WebSocket endpoint for real-time project updates.
@@ -126,7 +124,7 @@ async def websocket_endpoint(
     Auth: the first message is {"type": "auth", "token": "<access token>"}.
     Receives: invalidation events + personal notifications.
     """
-    user, accepted, token = await _authenticate(websocket, token)
+    user, accepted, token = await _authenticate(websocket)
     if user is None:
         return
 

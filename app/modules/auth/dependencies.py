@@ -2,11 +2,11 @@ import logging
 import time
 from uuid import UUID
 
-import redis.asyncio as aioredis
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.database import get_db
 from app.models.user import User
@@ -49,7 +49,7 @@ async def is_token_blacklisted(token: str) -> bool:
     Sign-in and refresh fail closed instead (AUTH_FAIL_CLOSED)."""
     r = None
     try:
-        r = aioredis.from_url(get_settings().REDIS_URL)
+        r = redis_client()
         return bool(await r.get(f"{BLACKLIST_PREFIX}{token}"))
     except Exception:
         logger.warning("Redis unavailable: token blacklist check skipped")
@@ -66,7 +66,7 @@ async def blacklist_token(token: str, payload: dict) -> None:
         return
     r = None
     try:
-        r = aioredis.from_url(get_settings().REDIS_URL)
+        r = redis_client()
         await r.setex(f"{BLACKLIST_PREFIX}{token}", ttl, "1")
     except Exception:
         logger.warning("Redis unavailable: token could not be blacklisted")
@@ -87,7 +87,7 @@ async def revoke_once(token: str, payload: dict) -> bool:
         return False
     r = None
     try:
-        r = aioredis.from_url(get_settings().REDIS_URL)
+        r = redis_client()
         return bool(await r.set(f"{BLACKLIST_PREFIX}{token}", "1", nx=True, ex=ttl))
     except Exception:
         if get_settings().AUTH_FAIL_CLOSED:
