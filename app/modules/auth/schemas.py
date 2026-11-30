@@ -30,6 +30,8 @@ class UserUpdate(BaseModel):
 
     full_name: str | None = Field(None, min_length=2, max_length=100)
     password: str | None = Field(None, min_length=8)
+    # needed to change the password of an account that has one
+    current_password: str | None = Field(None, max_length=128)
     avatar_url: str | None = None
     telegram_chat_id: str | None = None
 

@@ -131,20 +131,6 @@ services:
         condition: service_completed_successfully
     logging: *logging
 
-  # Celery worker with embedded beat: overdue checks and sprint snapshots
-  scheduler:
-    image: *api-image
-    restart: unless-stopped
-    command: ["celery", "-A", "app.core.celery", "worker", "-B", "-Q", "default", "--concurrency", "1", "--loglevel", "info", "--schedule", "/tmp/celerybeat-schedule"]
-    environment: *app-env
-    healthcheck:
-      disable: true
-    depends_on:
-      <<: *depends-infra
-      migrate:
-        condition: service_completed_successfully
-    logging: *logging
-
   ai-worker:
     image: *api-image
     profiles: ["ai"]

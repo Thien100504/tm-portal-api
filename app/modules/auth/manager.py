@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -115,10 +117,13 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
         else:
             update_data = obj_in.model_dump(exclude_unset=True)
 
+        update_data.pop("current_password", None)
         if "password" in update_data:
             hashed_password = get_password_hash(update_data["password"])
             del update_data["password"]
             update_data["password_hash"] = hashed_password
+            # like a reset: every session signed in with the old password ends
+            update_data["password_changed_at"] = datetime.now(UTC)
 
         return await super().update(db, db_obj=db_obj, obj_in=update_data)
 

@@ -95,7 +95,10 @@ class EventHandler:
         raise NotImplementedError
 
     async def revert(self, ctx: EventContext, error: Exception) -> None:
-        pass
+        """Undo this handler's work when a later step fails. The task / sprint
+        handlers run after the data is committed and only cause side effects
+        that are safe on their own (log, WebSocket nudge, publish), so none of
+        them needs to undo anything; the hook stays for handlers that would."""
 
 
 # ── Handler Result ───────────────────────────────────────────────────────────
@@ -339,6 +342,23 @@ async def _persist_execution(record: dict) -> None:
             await db.commit()
     except Exception:
         logger.warning("Failed to persist pipeline execution", exc_info=True)
+
+
+async def purge_old_executions(db: AsyncSession, days: int) -> int:
+    """Delete audit records older than `days` (run by automation-worker), so the
+    table does not grow with every event forever."""
+    from datetime import timedelta
+
+    from sqlalchemy import delete
+
+    from app.models.pipeline import PipelineExecution
+
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    result = await db.execute(
+        delete(PipelineExecution).where(PipelineExecution.created_at < cutoff)
+    )
+    await db.commit()
+    return result.rowcount or 0
 
 
 # ── Pipeline Registry ────────────────────────────────────────────────────────

@@ -160,7 +160,7 @@ def issued_before_password_change(payload: dict, user: User) -> bool:
     iat = payload.get("iat")
     if not changed or iat is None:
         return False
-    return float(iat) < int(changed.timestamp())
+    return float(iat) < changed.timestamp()
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -211,6 +211,9 @@ async def get_current_user_from_token(token: str, db: AsyncSession) -> User:
 
     user = await db.get(User, user_id)
     if user is None or not user.is_active:
+        raise credentials_exception
+    # like REST: tokens issued before the last password change are refused
+    if issued_before_password_change(payload, user):
         raise credentials_exception
 
     return user

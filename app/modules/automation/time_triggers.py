@@ -37,6 +37,10 @@ STALE_AFTER = timedelta(days=5)
 # Only deadlines missed in the last week count as "overdue" here, so the first
 # scan after a deploy does not fire rules and send emails for old tasks
 OVERDUE_LOOKBACK = timedelta(days=7)
+# Likewise "stale" only covers tasks that went quiet in the last month: older
+# ones were already reported, or predate the deploy, and every scan would
+# otherwise read them all again just for _claim to skip them
+STALE_LOOKBACK = timedelta(days=30)
 
 REMINDERS = {
     "task.due_soon": {
@@ -93,7 +97,10 @@ def _candidates(now: datetime) -> dict[str, tuple]:
             lambda t: t.deadline.isoformat(),
         ),
         "task.stale": (
-            _open_tasks().where(Task.updated_at <= now - STALE_AFTER),
+            _open_tasks().where(
+                Task.updated_at <= now - STALE_AFTER,
+                Task.updated_at > now - STALE_AFTER - STALE_LOOKBACK,
+            ),
             lambda t: t.updated_at.isoformat(),
         ),
     }

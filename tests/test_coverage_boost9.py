@@ -16,7 +16,7 @@ def test_task_publish_sync_success():
     mock_ctx = MagicMock()
     mock_ctx.__enter__ = MagicMock(return_value=mock_pub)
     mock_ctx.__exit__ = MagicMock(return_value=False)
-    with patch("app.events.task_events.EventPublisher", return_value=mock_ctx):
+    with patch("app.events.publisher.EventPublisher", return_value=mock_ctx):
         _publish_sync("task.updated", {"key": "val"})
     mock_pub.publish.assert_called_once()
 
@@ -29,7 +29,7 @@ def test_sprint_publish_sync_success():
     mock_ctx = MagicMock()
     mock_ctx.__enter__ = MagicMock(return_value=mock_pub)
     mock_ctx.__exit__ = MagicMock(return_value=False)
-    with patch("app.events.sprint_events.EventPublisher", return_value=mock_ctx):
+    with patch("app.events.publisher.EventPublisher", return_value=mock_ctx):
         _publish_sync("sprint.updated", {"key": "val"})
     mock_pub.publish.assert_called_once()
 
@@ -67,9 +67,7 @@ def test_notifications_publish_sync_success():
     mock_ctx = MagicMock()
     mock_ctx.__enter__ = MagicMock(return_value=mock_pub)
     mock_ctx.__exit__ = MagicMock(return_value=False)
-    with patch(
-        "app.modules.notifications.service.EventPublisher", return_value=mock_ctx
-    ):
+    with patch("app.events.publisher.EventPublisher", return_value=mock_ctx):
         _publish_notification_sync({"user_id": str(uuid.uuid4()), "title": "Test"})
     mock_pub.publish.assert_called_once()
 

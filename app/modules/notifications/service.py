@@ -20,7 +20,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.config import get_settings
-from app.events.publisher import EventPublisher
+from app.events.publisher import publish_reliably
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -121,11 +121,7 @@ async def mark_all_read(db, user_id: uuid.UUID) -> int:
 
 
 def _publish_notification_sync(payload: dict) -> None:
-    try:
-        with EventPublisher() as pub:
-            pub.publish("notification.direct", payload)
-    except Exception:
-        logger.exception("Failed to publish direct notification to RabbitMQ")
+    publish_reliably("notification.direct", payload)
 
 
 async def push_via_redis(data: dict) -> None:

@@ -3,14 +3,23 @@ Event Publisher - sends events to RabbitMQ.
 
 Uses the 'task_manager' topic exchange to route events
 to the matching consumers by routing_key.
+
+Delivery: the channel uses publisher confirms and every message is mandatory, so
+a publish only counts when the broker has stored it in at least one queue.
+publish_reliably() retries, and when RabbitMQ still refuses (down, or no queue
+bound yet because worker.notify never started) it keeps the event in a Redis
+list (the outbox); flush_outbox(), called by automation-worker every scan,
+publishes those again. An event is lost only if RabbitMQ and Redis both fail.
 """
 
 import json
 import logging
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 import pika
-from pika.exceptions import AMQPConnectionError
+from pika.exceptions import AMQPConnectionError, UnroutableError
 
 from app.config import get_settings
 from app.logging_config import correlation_id_var
@@ -19,6 +28,10 @@ logger = logging.getLogger(__name__)
 
 EXCHANGE_NAME = "task_manager"
 EXCHANGE_TYPE = "topic"
+OUTBOX_KEY = "events:outbox"
+OUTBOX_MAX = 10_000
+PUBLISH_ATTEMPTS = 3
+_sleep = time.sleep  # patched in tests
 
 
 class EventPublisher:
@@ -57,6 +70,9 @@ class EventPublisher:
                 exchange_type=EXCHANGE_TYPE,
                 durable=True,
             )
+            # the broker acknowledges every message (NackError / UnroutableError
+            # are raised by basic_publish otherwise)
+            self._channel.confirm_delivery()
             logger.info("✅ Connected to RabbitMQ exchange '%s'", EXCHANGE_NAME)
         except AMQPConnectionError as exc:
             logger.error("❌ Could not connect to RabbitMQ: %s", exc)
@@ -88,6 +104,7 @@ class EventPublisher:
         self._channel.basic_publish(
             exchange=EXCHANGE_NAME,
             routing_key=routing_key,
+            mandatory=True,
             body=message_body.encode("utf-8"),
             properties=pika.BasicProperties(
                 content_type="application/json",
@@ -114,3 +131,78 @@ class EventPublisher:
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         """Close the connection when leaving the context."""
         self.close()
+
+
+def _redis():
+    import redis
+
+    return redis.Redis.from_url(get_settings().REDIS_URL, socket_timeout=3)
+
+
+def _to_outbox(routing_key: str, payload: dict[str, Any], reason: str) -> None:
+    item = {
+        "routing_key": routing_key,
+        "payload": payload,
+        "reason": reason,
+        "at": datetime.now(UTC).isoformat(),
+    }
+    try:
+        r = _redis()
+        r.rpush(OUTBOX_KEY, json.dumps(item, default=str, ensure_ascii=False))
+        r.ltrim(OUTBOX_KEY, -OUTBOX_MAX, -1)
+        logger.warning("Event %s kept in the outbox (%s)", routing_key, reason)
+    except Exception:
+        logger.exception(
+            "Event %s LOST: RabbitMQ (%s) and Redis both failed", routing_key, reason
+        )
+
+
+def publish_reliably(routing_key: str, payload: dict[str, Any]) -> bool:
+    """Publish with broker confirmation; retry, then keep the event in the outbox.
+    True when RabbitMQ stored it now. Never raises."""
+    reason = ""
+    for attempt in range(PUBLISH_ATTEMPTS):
+        try:
+            with EventPublisher() as pub:
+                pub.publish(routing_key, payload)
+            return True
+        except UnroutableError:
+            reason = "no queue bound"
+            break  # nothing listens yet: retrying right away cannot help
+        except Exception as exc:  # connection refused, nack, timeout
+            reason = f"{type(exc).__name__}: {exc}"[:200]
+            if attempt < PUBLISH_ATTEMPTS - 1:
+                _sleep(0.2 * 2**attempt)
+    _to_outbox(routing_key, payload, reason)
+    return False
+
+
+def flush_outbox(limit: int = 500) -> int:
+    """Publish the events kept in the outbox, oldest first. Stops at the first
+    failure (the event goes back to the front). Returns how many were sent."""
+    try:
+        r = _redis()
+        if not r.llen(OUTBOX_KEY):
+            return 0
+    except Exception:
+        logger.exception("Outbox not reachable")
+        return 0
+    sent = 0
+    try:
+        with EventPublisher() as pub:
+            for _ in range(limit):
+                raw = r.lpop(OUTBOX_KEY)
+                if raw is None:
+                    break
+                item = json.loads(raw)
+                try:
+                    pub.publish(item["routing_key"], item["payload"])
+                except Exception:
+                    r.lpush(OUTBOX_KEY, raw)
+                    raise
+                sent += 1
+    except Exception as exc:
+        logger.warning("Outbox flush stopped after %d event(s): %s", sent, exc)
+    if sent:
+        logger.info("Outbox: %d event(s) published", sent)
+    return sent
