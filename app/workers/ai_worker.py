@@ -361,35 +361,120 @@ Example:
     )
 
 
+# A job that failed is not lost (it used to be nacked without requeue, i.e.
+# dropped): a temporary failure (model timeout, network, database) waits in a
+# retry queue and comes back to ai_queue when its TTL expires; after the last
+# retry, or a permanent failure (an answer the job cannot use), it is kept in
+# ai_queue.dead with the reason. ai_queue itself is declared as before: RabbitMQ
+# refuses to redeclare an existing queue with other arguments.
+QUEUE = "ai_queue"
+DEAD_QUEUE = f"{QUEUE}.dead"
+RETRY_DELAYS = [30, 120]  # seconds
+JOBS = {
+    "task.ai.breakdown": "process_ai_breakdown",
+    "task.ai.estimate": "process_ai_estimate",
+}
+
+
+def _retry_queues() -> list[tuple[str, int]]:
+    return [(f"{QUEUE}.retry.{i + 1}", delay) for i, delay in enumerate(RETRY_DELAYS)]
+
+
+def declare_failure_queues(channel: BlockingChannel) -> None:
+    for name, delay in _retry_queues():
+        channel.queue_declare(
+            queue=name,
+            durable=True,
+            arguments={
+                "x-message-ttl": delay * 1000,
+                "x-dead-letter-exchange": "",
+                "x-dead-letter-routing-key": QUEUE,
+            },
+        )
+    channel.queue_declare(queue=DEAD_QUEUE, durable=True)
+
+
+def _republish(
+    channel: BlockingChannel, queue: str, body: bytes, headers: dict
+) -> None:
+    channel.basic_publish(
+        exchange="",
+        routing_key=queue,
+        body=body,
+        properties=BasicProperties(
+            content_type="application/json", delivery_mode=2, headers=headers
+        ),
+    )
+
+
 def on_message(
     channel: BlockingChannel,
     method: Basic.Deliver,
     properties: BasicProperties,
     body: bytes,
 ) -> None:
+    headers = dict(getattr(properties, "headers", None) or {})
+    # a job back from a retry queue arrives with routing key "ai_queue"
+    routing_key = headers.get("x-routing-key") or method.routing_key
+    attempt = int(headers.get("x-attempt", 0))
+    base = {**headers, "x-routing-key": routing_key}
     try:
-        payload: dict[str, Any] = json.loads(body)
-        cid = payload.pop("correlation_id", properties.correlation_id or "-")
+        try:
+            payload: dict[str, Any] = json.loads(body)
+        except json.JSONDecodeError:
+            logger.error("❌ Could not parse JSON: %s", body)
+            _republish(channel, DEAD_QUEUE, body, {**base, "x-reason": "invalid JSON"})
+            channel.basic_ack(delivery_tag=method.delivery_tag)
+            return
+
+        cid = payload.pop(
+            "correlation_id", getattr(properties, "correlation_id", None) or "-"
+        )
         correlation_id_var.set(cid)
         logger.info(
-            "📥 AI message received | routing_key=%s cid=%s", method.routing_key, cid
+            "📥 AI message received | routing_key=%s cid=%s attempt=%d",
+            routing_key,
+            cid,
+            attempt,
         )
-
-        assert _worker_loop is not None, "Event loop not initialized"
-        if method.routing_key == "task.ai.breakdown":
-            _worker_loop.run_until_complete(process_ai_breakdown(payload))
-        elif method.routing_key == "task.ai.estimate":
-            _worker_loop.run_until_complete(process_ai_estimate(payload))
-
+        try:
+            assert _worker_loop is not None, "Event loop not initialized"
+            job = JOBS.get(routing_key)
+            if job:
+                _worker_loop.run_until_complete(globals()[job](payload))
+            logger.info("✅ Processed | delivery_tag=%s", method.delivery_tag)
+        except ValueError as exc:
+            # an answer the job cannot use: trying again gives the same result
+            logger.error("❌ AI job failed for good: %s", exc)
+            _republish(
+                channel,
+                DEAD_QUEUE,
+                body,
+                {**base, "x-attempt": attempt, "x-reason": str(exc)[:500]},
+            )
+        except Exception as exc:
+            retries = _retry_queues()
+            if attempt < len(retries):
+                queue, delay = retries[attempt]
+                logger.warning("⏳ AI job failed (%s), retrying in %ds", exc, delay)
+                _republish(channel, queue, body, {**base, "x-attempt": attempt + 1})
+            else:
+                logger.exception("❌ AI job failed after %d retries", attempt)
+                _republish(
+                    channel,
+                    DEAD_QUEUE,
+                    body,
+                    {
+                        **base,
+                        "x-attempt": attempt,
+                        "x-reason": f"{type(exc).__name__}: {exc}"[:500],
+                    },
+                )
         channel.basic_ack(delivery_tag=method.delivery_tag)
-        logger.info("✅ Processed | delivery_tag=%s", method.delivery_tag)
-
-    except json.JSONDecodeError:
-        logger.error("❌ Could not parse JSON: %s", body)
-        channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-    except Exception as exc:
-        logger.exception("❌ Failed to process message: %s", exc)
-        channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+    except Exception:
+        # could not even park it (channel broken): RabbitMQ keeps it for later
+        logger.exception("❌ Could not acknowledge or park the job; it is requeued")
+        channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
 
 
 def _shutdown_handler(signum: int, frame: Any) -> None:
@@ -426,8 +511,9 @@ def main() -> None:
         exchange="task_manager", exchange_type="topic", durable=True
     )
 
-    # Declare the queue
-    channel.queue_declare(queue="ai_queue", durable=True)
+    # Declare the queue (as before), then its retry and dead-letter queues
+    channel.queue_declare(queue=QUEUE, durable=True)
+    declare_failure_queues(channel)
 
     # Prefetch: process one message at a time
     channel.basic_qos(prefetch_count=1)
