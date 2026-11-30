@@ -1,4 +1,5 @@
-"""The event pipeline: order, parallel steps, retries, skips, revert on failure."""
+"""The event pipeline: order, parallel steps, retries, skips, revert when a
+sequential step fails, best-effort parallel steps."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -104,14 +105,24 @@ async def test_parallel_group_runs_every_handler():
 
 
 @pytest.mark.asyncio
-async def test_failed_parallel_handler_reverts():
+async def test_failed_parallel_handler_is_recorded_and_the_pipeline_goes_on():
+    # parallel handlers are best-effort side effects (audit, WebSocket): one
+    # failing must not revert earlier steps nor stop the notifications after it
     log = []
     ok = Recorder("ok", log)
+    after = Recorder("after", log)
     results = await Pipeline(
         "t-parfail",
-        [ok, Parallel(Recorder("p1", log), Recorder("p2", log, fail_times=1))],
+        [ok, Parallel(Recorder("p1", log), Recorder("p2", log, fail_times=1)), after],
     ).run(_ctx())
-    assert any(r.status == "failed" for r in results) and ok.reverted
+    statuses = {r.handler_name: r.status for r in results}
+    assert statuses == {
+        "ok": "success",
+        "p1": "success",
+        "p2": "failed",
+        "after": "success",
+    }
+    assert log[-1] == "after" and not ok.reverted
 
 
 def test_registry_and_task_pipeline():

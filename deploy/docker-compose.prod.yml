@@ -71,7 +71,10 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    # noeviction: Redis holds state, not a cache (event outbox, login lockouts,
+    # revoked tokens, rate limits); evicting any of them would lose events or
+    # let a revoked token work again. When full, writes fail loudly instead.
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
     healthcheck:
@@ -124,7 +127,12 @@ services:
     command: ["python", "-m", "app.workers.automation_worker"]
     environment: *app-env
     healthcheck:
-      disable: true
+      # beats after every scan that worked (every 300 s): 3 missed scans = unhealthy
+      test: ["CMD", "python", "-m", "app.workers.heartbeat", "900"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
     depends_on:
       <<: *depends-infra
       migrate:
@@ -138,7 +146,12 @@ services:
     command: ["python", "-m", "app.workers.ai_worker"]
     environment: *app-env
     healthcheck:
-      disable: true
+      # beats every second while consuming; a model call can hold it a few minutes
+      test: ["CMD", "python", "-m", "app.workers.heartbeat", "600"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
     depends_on:
       <<: *depends-infra
       migrate:

@@ -16,16 +16,17 @@ import uuid
 from typing import Any
 
 import pika
-import redis.asyncio as redis
 from pika.adapters.blocking_connection import BlockingChannel
 from pika.spec import Basic, BasicProperties
 from sqlalchemy import func, select
 
 from app.config import get_settings
+from app.core.redis import redis_client
 from app.database import AsyncSessionLocal
 from app.logging_config import correlation_id_var, setup_logging
 from app.models.task import Task
 from app.modules.ai import service as ai_service
+from app.workers.heartbeat import beat
 
 # Module-level event loop reference – assigned in main() before use
 _worker_loop: asyncio.AbstractEventLoop | None = None
@@ -93,15 +94,13 @@ async def _record_metric(
 
 
 async def notify_clients(project_id: str, actor_id: str, ai_result: dict | None = None):
-    redis_client = redis.from_url(
-        settings.REDIS_URL, encoding="utf-8", decode_responses=True
-    )
+    # the shared pool of this worker's event loop, not a new connection per call
+    client = redis_client(decode=True)
     channel = f"ws:projects:{project_id}"
     payload: dict[str, object] = {"action": "invalidate", "entity": "tasks"}
     if ai_result:
         payload["ai_result"] = ai_result
-    await redis_client.publish(channel, json.dumps(payload))
-    await redis_client.aclose()
+    await client.publish(channel, json.dumps(payload))
 
 
 MAX_AI_SUBTASKS = 10
@@ -115,12 +114,10 @@ async def process_ai_breakdown(payload: dict):
     project_id = payload.get("project_id")
     actor_id = payload.get("actor_id")
 
-    # Anti-duplication: Redis lock per task (60s TTL)
-    import redis as sync_redis
-
-    r = sync_redis.from_url(settings.REDIS_URL)
+    # Anti-duplication: Redis lock per task (60s TTL), on the shared pool
+    r = redis_client()
     lock_key = f"ai_breakdown_lock:{task_id}"
-    acquired = r.set(lock_key, "1", ex=60, nx=True)
+    acquired = await r.set(lock_key, "1", ex=60, nx=True)
     if not acquired:
         logger.info(f"Skipping duplicate AI breakdown for task {task_id} (lock held)")
         return
@@ -128,7 +125,7 @@ async def process_ai_breakdown(payload: dict):
     try:
         await _do_ai_breakdown(task_id, title, description, project_id, actor_id)
     finally:
-        r.delete(lock_key)
+        await r.delete(lock_key)
 
 
 async def _do_ai_breakdown(task_id, title, description, project_id, actor_id):
@@ -451,6 +448,7 @@ def main() -> None:
         while _running:
             # Process events with a timeout so that _running is checked
             connection.process_data_events(time_limit=1)
+            beat()
     except Exception as exc:
         logger.exception("❌ AI Worker error: %s", exc)
     finally:

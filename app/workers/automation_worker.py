@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.events.pipeline import purge_old_executions
 from app.events.publisher import flush_outbox
+from app.workers.heartbeat import beat
 from app.logging_config import setup_logging
 from app.modules.automation.time_triggers import scan_time_triggers
 from app.modules.projects.manager import TRASH_DAYS, project_manager
@@ -89,6 +90,7 @@ async def run() -> None:
     while not _stop.is_set():
         try:
             fired = await scan_once()
+            beat()  # only after a scan that worked
             if any(fired.values()):
                 logger.info("⚡ Time triggers fired: %s", fired)
         except Exception:

@@ -1,4 +1,5 @@
-"""Chat deletes wait for the user's own click on a server-issued confirmation card."""
+"""Chat deletes, and completing a sprint or a phase, wait for the user's own
+click on a server-issued confirmation card."""
 
 import json
 import uuid
@@ -10,6 +11,8 @@ from fastapi import HTTPException
 
 from app.modules.ai import chat_router, pending_actions, tools
 from app.modules.automation.manager import automation_manager
+from app.modules.phases.manager import phase_manager
+from app.modules.sprints.manager import sprint_manager
 from app.modules.tasks.manager import task_manager
 
 PROJECT = uuid.uuid4()
@@ -270,3 +273,196 @@ async def test_a_token_works_once_and_expires():
         assert _FakeRedis.store[f"ai:pending:{token}"][1] == pending_actions.TTL_SECONDS
         assert await pending_actions.take(token) == {"kind": "delete_tasks"}
         assert await pending_actions.take(token) is None
+
+
+# ── completing a sprint or a phase also waits for the card ──────────────────
+
+
+def _sprint(status="active"):
+    return SimpleNamespace(
+        id=uuid.uuid4(), project_id=PROJECT, name="Sprint 3", status=status
+    )
+
+
+def _phase(status="in_progress"):
+    return SimpleNamespace(
+        id=uuid.uuid4(), project_id=PROJECT, name="Thiết kế", status=status
+    )
+
+
+def test_completion_tools_cannot_skip_the_card_either():
+    schemas = {
+        t["function"]["name"]: t["function"]["parameters"] for t in tools.TOOLS_SCHEMA
+    }
+    assert "confirmed" not in schemas["complete_sprint"]["properties"]
+    assert "confirmed" not in schemas["complete_phase"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_complete_sprint_asks_and_completes_nothing():
+    sprint, target = _sprint(), uuid.uuid4()
+    save = AsyncMock(return_value="tok")
+    complete = AsyncMock()
+    with (
+        _allowed(),
+        patch.object(sprint_manager, "get", AsyncMock(return_value=sprint)),
+        patch.object(sprint_manager, "complete_sprint", complete),
+        patch.object(pending_actions, "save", save),
+    ):
+        out = await tools.dispatch_tool_call(
+            _call(
+                "complete_sprint",
+                {"sprint_id": str(sprint.id), "target_sprint_id": str(target)},
+            ),
+            PROJECT,
+            _user(),
+            AsyncMock(),
+            session_id=SESSION,
+            methodology="scrum",
+        )
+    action = save.await_args.args[0]
+    assert action["kind"] == "complete_sprint"
+    assert (action["ids"], action["titles"]) == ([str(sprint.id)], ["Sprint 3"])
+    assert action["target_sprint_id"] == str(target)
+    assert '"kind": "complete_sprint"' in out and "do not say it was completed" in out
+    complete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_no_card_for_a_sprint_that_is_not_running():
+    save = AsyncMock()
+    with (
+        _allowed(),
+        patch.object(
+            sprint_manager, "get", AsyncMock(return_value=_sprint("planning"))
+        ),
+        patch.object(pending_actions, "save", save),
+    ):
+        out = await tools.dispatch_tool_call(
+            _call("complete_sprint", {"sprint_id": str(uuid.uuid4())}),
+            PROJECT,
+            _user(),
+            AsyncMock(),
+            session_id=SESSION,
+            methodology="scrum",
+        )
+    assert out.startswith("FAILED") or "sprint.error_not_active" in out
+    save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "override, open_tasks, asks", [(False, 2, False), (True, 2, True), (False, 0, True)]
+)
+async def test_complete_phase_checks_open_tasks_before_the_card(
+    override, open_tasks, asks
+):
+    phase = _phase()
+    db = AsyncMock()
+    db.get = AsyncMock(return_value=phase)
+    db.scalar = AsyncMock(return_value=open_tasks)
+    save = AsyncMock(return_value="tok")
+    complete = AsyncMock()
+    with (
+        _allowed(),
+        patch.object(phase_manager, "complete", complete),
+        patch.object(pending_actions, "save", save),
+    ):
+        out = await tools.dispatch_tool_call(
+            _call("complete_phase", {"phase_id": str(phase.id), "override": override}),
+            PROJECT,
+            _user(),
+            db,
+            session_id=SESSION,
+            methodology="waterfall",
+        )
+    complete.assert_not_awaited()
+    if asks:
+        assert save.await_args.args[0]["kind"] == "complete_phase"
+        assert save.await_args.args[0]["override"] is override
+    else:
+        save.assert_not_awaited()
+        assert "phase.error_tasks_not_done" in out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", [None, str(uuid.uuid4())])
+async def test_confirmed_sprint_completion_checks_sprint_manage(target):
+    user, sprint = _user(), _sprint()
+    check = AsyncMock(return_value=True)
+    complete = AsyncMock()
+    db = AsyncMock()
+    with (
+        patch("app.modules.rbac.manager.rbac_manager.check_permission", check),
+        patch.object(sprint_manager, "get", AsyncMock(return_value=sprint)),
+        patch.object(sprint_manager, "complete_sprint", complete),
+    ):
+        result = await tools.execute_pending(
+            db,
+            _action(
+                user,
+                kind="complete_sprint",
+                ids=[str(sprint.id)],
+                titles=[sprint.name],
+                target_sprint_id=target,
+            ),
+            user,
+        )
+    assert check.await_args.args[2] == "sprint.manage"
+    assert result == {"kind": "complete_sprint", "count": 1, "name": "Sprint 3"}
+    args = complete.await_args.args
+    assert args[2] == ("next_sprint" if target else "backlog")
+    assert (str(args[3]) if args[3] else None) == target
+    db.commit.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_confirmed_phase_completion_passes_the_override():
+    user, phase = _user(), _phase()
+    complete = AsyncMock()
+    db = AsyncMock()
+    db.get = AsyncMock(return_value=phase)
+    with _allowed(), patch.object(phase_manager, "complete", complete):
+        result = await tools.execute_pending(
+            db,
+            _action(
+                user,
+                kind="complete_phase",
+                ids=[str(phase.id)],
+                titles=[phase.name],
+                override=True,
+            ),
+            user,
+        )
+    assert result["name"] == "Thiết kế"
+    assert complete.await_args.args[2] is True
+
+
+@pytest.mark.asyncio
+async def test_the_chat_keeps_a_note_of_the_completion():
+    user = _user()
+    db = AsyncMock()
+    db.add = MagicMock()
+    with (
+        patch.object(
+            chat_router.sessions,
+            "get_session",
+            AsyncMock(return_value=SimpleNamespace(id=SESSION)),
+        ),
+        patch.object(
+            chat_router.pending_actions,
+            "take",
+            AsyncMock(return_value=_action(user, kind="complete_sprint")),
+        ),
+        patch.object(
+            chat_router,
+            "execute_pending",
+            AsyncMock(
+                return_value={"kind": "complete_sprint", "count": 1, "name": "Sprint 3"}
+            ),
+        ),
+    ):
+        await chat_router.resolve_chat_action(
+            SESSION, "tok", SimpleNamespace(confirm=True, lang="vi"), db, user
+        )
+    assert db.add.call_args.args[0].content == 'Đã kết thúc sprint "Sprint 3".'

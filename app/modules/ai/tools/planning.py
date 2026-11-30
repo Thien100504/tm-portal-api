@@ -10,7 +10,13 @@ from app.modules.phases.schemas import PhaseCreate
 from app.modules.sprints.manager import sprint_manager
 from app.modules.sprints.schemas import SprintCreate
 
-from .common import _date, _failed, _ok, _toast, _uuid, _write
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from app.models.task import Task
+
+from .common import _date, _failed, _ok, _refused, _toast, _uuid, _write
+from .confirm import _ask_confirmation
 from .schema import DATA_NOTICE
 
 # ── sprints ───────────────────────────────────────────────────────────────────
@@ -65,22 +71,28 @@ async def _start_sprint(db, args, project_id, **_):
     return _ok(f"started sprint '{sprint.name}'", toast)
 
 
-async def _complete_sprint(db, args, project_id, **_):
+async def _complete_sprint(db, args, project_id, user, session_id, **_):
+    """Completing a sprint moves its unfinished tasks and is hard to undo, so it
+    waits for the user's click on a confirmation card, like a delete."""
     sprint = await _sprint_of(db, args.get("sprint_id"), project_id)
     if not sprint:
         return _failed(
             "sprint not found (call list_sprints)",
             reason_key="chatbot.reason.not_found",
         )
+    if sprint.status != "active":  # checked now, not after the user's click
+        return _refused(HTTPException(400, detail="sprint.error_not_active"))
     target = _uuid(args.get("target_sprint_id"))
-    async with _write(db):
-        await sprint_manager.complete_sprint(
-            db, sprint, "next_sprint" if target else "backlog", target
-        )
-    toast = _toast("success", "chatbot.toast.sprint_completed", name=sprint.name)
-    where = "the chosen sprint" if target else "the backlog"
-    return _ok(
-        f"completed sprint '{sprint.name}'; unfinished tasks moved to {where}", toast
+    return await _ask_confirmation(
+        {
+            "kind": "complete_sprint",
+            "project_id": str(project_id),
+            "ids": [str(sprint.id)],
+            "titles": [sprint.name],
+            "target_sprint_id": str(target) if target else None,
+        },
+        user,
+        session_id,
     )
 
 
@@ -195,13 +207,36 @@ async def _start_phase(db, args, project_id, **_):
     return _ok(f"started phase '{phase.name}'", toast)
 
 
-async def _complete_phase(db, args, project_id, **_):
+async def _complete_phase(db, args, project_id, user, session_id, **_):
+    """Completing a phase waits for the user's click on a confirmation card. The
+    checks the app would make run now, so the model hears about open tasks
+    before any card is shown."""
     phase = await _phase_of(db, args.get("phase_id"), project_id)
     if not phase:
         return _failed(
             "phase not found (call list_phases)", reason_key="chatbot.reason.not_found"
         )
-    async with _write(db):
-        await phase_manager.complete(db, phase, bool(args.get("override")))
-    toast = _toast("success", "chatbot.toast.phase_completed", name=phase.name)
-    return _ok(f"completed phase '{phase.name}'", toast)
+    override = bool(args.get("override"))
+    if phase.status != "in_progress":
+        return _refused(HTTPException(400, detail="phase.error_not_in_progress"))
+    if not override:
+        open_tasks = await db.scalar(
+            select(func.count(Task.id)).where(
+                Task.phase_id == phase.id,
+                Task.is_deleted.is_(False),
+                Task.status != "done",
+            )
+        )
+        if open_tasks:
+            return _refused(HTTPException(400, detail="phase.error_tasks_not_done"))
+    return await _ask_confirmation(
+        {
+            "kind": "complete_phase",
+            "project_id": str(project_id),
+            "ids": [str(phase.id)],
+            "titles": [phase.name],
+            "override": override,
+        },
+        user,
+        session_id,
+    )

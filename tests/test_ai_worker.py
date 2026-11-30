@@ -162,22 +162,21 @@ async def test_breakdown_rejects_a_reply_that_is_not_a_list(jobs):
 
 @pytest.mark.asyncio
 async def test_breakdown_lock_skips_a_duplicate_job():
-    r = MagicMock()
-    r.set.return_value = False
+    r = MagicMock(set=AsyncMock(return_value=False), delete=AsyncMock())
     with (
-        patch("redis.from_url", return_value=r),
+        patch.object(w, "redis_client", return_value=r),
         patch.object(w, "_do_ai_breakdown", AsyncMock()) as run,
     ):
         await w.process_ai_breakdown({"task_id": "t1"})
     run.assert_not_awaited()
     r.set.return_value = True
     with (
-        patch("redis.from_url", return_value=r),
+        patch.object(w, "redis_client", return_value=r),
         patch.object(w, "_do_ai_breakdown", AsyncMock()) as run,
     ):
         await w.process_ai_breakdown({"task_id": "t1", "title": "x"})
     run.assert_awaited_once()
-    r.delete.assert_called_with("ai_breakdown_lock:t1")
+    r.delete.assert_awaited_with("ai_breakdown_lock:t1")
 
 
 @pytest.mark.asyncio
@@ -210,14 +209,15 @@ async def test_estimate_refuses_non_fibonacci(jobs):
 
 @pytest.mark.asyncio
 async def test_notify_clients_nudges_the_project_board():
-    r = MagicMock(publish=AsyncMock(), aclose=AsyncMock())
-    with patch.object(w.redis, "from_url", return_value=r):
+    r = MagicMock(publish=AsyncMock())
+    with patch.object(w, "redis_client", return_value=r) as pooled:
         await w.notify_clients("p1", "a1", ai_result={"feature": "estimate"})
     channel, body = r.publish.await_args.args
     assert (
         channel == "ws:projects:p1"
         and json.loads(body)["ai_result"]["feature"] == "estimate"
     )
+    pooled.assert_called_once_with(decode=True)  # the shared pool, not a new client
 
 
 @pytest.mark.asyncio
