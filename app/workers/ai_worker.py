@@ -243,22 +243,18 @@ Example:
         await db.commit()
 
     # Publish task.created events so automation rules + audit pipeline fire
-    from app.events.publisher import EventPublisher
+    from app.events.publisher import publish_reliably
 
-    try:
-        with EventPublisher() as pub:
-            for new_id in created_task_ids:
-                pub.publish(
-                    "task.created",
-                    {
-                        "task_id": new_id,
-                        "project_id": project_id,
-                        "actor_id": actor_id,
-                        "source": "ai_breakdown",
-                    },
-                )
-    except Exception:
-        logger.warning("Failed to publish task.created events for AI subtasks")
+    for new_id in created_task_ids:
+        publish_reliably(
+            "task.created",
+            {
+                "task_id": new_id,
+                "project_id": project_id,
+                "actor_id": actor_id,
+                "source": "ai_breakdown",
+            },
+        )
 
     metric_id = await _record_metric(
         feature="breakdown",

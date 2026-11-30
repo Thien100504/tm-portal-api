@@ -22,6 +22,8 @@ import pika
 
 from app.config import get_settings
 from app.database import AsyncSessionLocal
+from app.events.pipeline import purge_old_executions
+from app.events.publisher import flush_outbox
 from app.logging_config import setup_logging
 from app.modules.automation.time_triggers import scan_time_triggers
 from app.modules.projects.manager import TRASH_DAYS, project_manager
@@ -30,6 +32,8 @@ setup_logging(service_name="automation_worker", level="INFO")
 logger = logging.getLogger("automation_worker")
 
 SCAN_INTERVAL = int(os.environ.get("AUTOMATION_SCAN_SECONDS", "300"))
+# audit records of the event pipeline are kept this many days
+PIPELINE_RETENTION_DAYS = int(os.environ.get("PIPELINE_RETENTION_DAYS", "30"))
 # The queue this worker used to consume; nobody reads it any more
 LEGACY_QUEUE = "automation_queue"
 
@@ -52,8 +56,18 @@ def _delete_legacy_queue() -> None:
 
 
 async def scan_once() -> dict[str, int]:
+    # events RabbitMQ refused earlier (down, or worker.notify not started yet)
+    await asyncio.to_thread(flush_outbox)
     async with AsyncSessionLocal() as db:
         fired = await scan_time_triggers(db)
+    async with AsyncSessionLocal() as db:
+        removed = await purge_old_executions(db, PIPELINE_RETENTION_DAYS)
+    if removed:
+        logger.info(
+            "Removed %s pipeline execution record(s) older than %s days",
+            removed,
+            PIPELINE_RETENTION_DAYS,
+        )
     # projects in the trash for more than TRASH_DAYS days are deleted for good
     async with AsyncSessionLocal() as db:
         purged = await project_manager.purge_expired_trash(db)

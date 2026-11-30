@@ -308,6 +308,10 @@ async def test_the_worker_scan_also_empties_the_trash():
             "purge_expired_trash",
             AsyncMock(return_value=1),
         ) as purge,
+        patch.object(automation_worker, "flush_outbox", return_value=0),
+        patch.object(
+            automation_worker, "purge_old_executions", AsyncMock(return_value=0)
+        ),
     ):
         assert await automation_worker.scan_once() == {"x": 0}
     purge.assert_awaited_once()

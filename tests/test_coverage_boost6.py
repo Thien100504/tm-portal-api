@@ -228,7 +228,7 @@ def test_publish_notification_sync_exception():
     from app.modules.notifications.service import _publish_notification_sync
 
     with patch(
-        "app.modules.notifications.service.EventPublisher",
+        "app.events.publisher.EventPublisher",
         side_effect=Exception("conn error"),
     ):
         # Should not raise, just log
