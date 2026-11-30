@@ -519,3 +519,73 @@ async def test_can_see_workspace():
     assert await rbac_manager.can_see_workspace(
         MagicMock(), SimpleNamespace(id=stranger, system_role="admin"), wid
     )
+
+
+# ── self-service password change ──
+
+
+@pytest.mark.asyncio
+async def test_password_change_needs_the_current_password_and_ends_sessions():
+    from app.modules.auth.schemas import UserUpdate
+    from app.modules.auth.security import get_password_hash
+    from app.modules.users import router as users_router
+
+    user = SimpleNamespace(
+        id=uuid.uuid4(), password_hash=get_password_hash("OldPass123")
+    )
+    with pytest.raises(HTTPException) as e:
+        await users_router.update_users_me(
+            UserUpdate(password="NewPass123"), MagicMock(), user
+        )
+    assert e.value.detail == "auth.current_password_invalid"
+    with pytest.raises(HTTPException):
+        await users_router.update_users_me(
+            UserUpdate(password="NewPass123", current_password="wrong"),
+            MagicMock(),
+            user,
+        )
+    upd = AsyncMock(return_value=user)
+    with patch.object(users_router.user_manager, "update", upd):
+        await users_router.update_users_me(
+            UserUpdate(password="NewPass123", current_password="OldPass123"),
+            MagicMock(),
+            user,
+        )
+    upd.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_google_only_account_sets_a_first_password_without_one():
+    from app.modules.auth.schemas import UserUpdate
+    from app.modules.users import router as users_router
+
+    user = SimpleNamespace(id=uuid.uuid4(), password_hash=None)
+    upd = AsyncMock(return_value=user)
+    with patch.object(users_router.user_manager, "update", upd):
+        await users_router.update_users_me(
+            UserUpdate(password="NewPass123"), MagicMock(), user
+        )
+    upd.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_password_change_stamps_password_changed_at():
+    from app.modules.auth.manager import user_manager
+
+    captured = {}
+
+    async def base_update(self, db, *, db_obj, obj_in):
+        captured.update(obj_in)
+        return db_obj
+
+    with patch("app.core.base_manager.BaseManager.update", base_update):
+        await user_manager.update(
+            MagicMock(),
+            db_obj=SimpleNamespace(),
+            obj_in={"password": "NewPass123", "current_password": "x"},
+        )
+    assert (
+        "password_changed_at" in captured
+        and "current_password" not in captured
+        and "password" not in captured
+    )

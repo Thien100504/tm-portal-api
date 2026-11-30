@@ -6,6 +6,7 @@ from app.models.user import User
 from app.modules.auth import schemas
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.auth.manager import user_manager
+from app.modules.auth.security import verify_password
 from app.modules.auth.router import verify_google_credential
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -37,7 +38,19 @@ async def update_users_me(
 ):
     """
     Update the currently logged-in User (name, password, etc.)
+
+    Changing the password of an account that has one needs the current password
+    (a stolen session alone cannot take the account over), and signs out every
+    session, this one included: the page asks the user to sign in again.
     """
+    if user_in.password and current_user.password_hash:
+        if not user_in.current_password or not verify_password(
+            user_in.current_password, current_user.password_hash
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="auth.current_password_invalid",
+            )
     updated_user = await user_manager.update(db, db_obj=current_user, obj_in=user_in)
     return updated_user
 
