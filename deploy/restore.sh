@@ -23,7 +23,7 @@ case $(basename "$DUMP") in
     ;;
   *) DB=$($COMPOSE exec -T postgres sh -c 'echo "$POSTGRES_DB"' < /dev/null) ;;
 esac
-APP="api automation-worker scheduler ai-worker notify web"
+APP="api automation-worker ai-worker notify web"
 
 # The dump must be readable before anything is touched
 $COMPOSE exec -T postgres pg_restore --list < "$DUMP" > /dev/null
