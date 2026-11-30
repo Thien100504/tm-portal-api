@@ -37,6 +37,49 @@ VALID_ACTIONS = {
 }
 
 
+MAX_ACTIVE_RULES = 10
+TASK_STATUSES = {"todo", "in_progress", "review", "done"}
+TASK_PRIORITIES = {"low", "medium", "high"}
+MAX_TEXT_VALUE = 2000
+
+
+def validate_action(actions: dict[str, Any]) -> None:
+    """Reject an action whose value its handler could never use, when the rule
+    is saved instead of silently doing nothing every time it fires."""
+    from fastapi import HTTPException
+
+    kind, value = actions.get("type"), actions.get("value")
+    if kind not in VALID_ACTIONS:
+        raise HTTPException(400, "automation.invalid_action")
+
+    def bad():
+        raise HTTPException(400, "automation.invalid_action_value")
+
+    if kind == "set_status" and value not in TASK_STATUSES:
+        bad()
+    if kind == "set_priority" and value not in TASK_PRIORITIES:
+        bad()
+    if kind in ("assign_to_sprint", "reassign"):
+        try:
+            uuid.UUID(str(value))
+        except (TypeError, ValueError):
+            bad()
+    if kind == "set_deadline":
+        try:
+            days = int(value)
+        except (TypeError, ValueError):
+            bad()
+        if not 0 <= days <= 365:
+            bad()
+    if kind in ("add_comment", "send_custom_notification"):
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > MAX_TEXT_VALUE
+        ):
+            bad()
+
+
 class AutomationRuleCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     trigger_event: str = Field(

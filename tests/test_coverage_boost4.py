@@ -132,7 +132,7 @@ async def test_automation_create_valid():
         name="Auto assign",
         trigger_event="task.created",
         conditions={},
-        actions={"type": "set_status", "status": "in_progress"},
+        actions={"type": "set_status", "value": "in_progress"},
         is_active=True,
     )
     await automation_manager.create(db, uuid.uuid4(), data, uuid.uuid4())

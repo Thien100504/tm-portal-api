@@ -22,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.automation import AutomationRule
 from app.models.task import Task
 from app.modules.automation.schemas import (
-    VALID_ACTIONS,
+    MAX_ACTIVE_RULES,
+    validate_action,
     VALID_TRIGGERS,
     AutomationRuleCreate,
     AutomationRuleUpdate,
@@ -59,26 +60,9 @@ class AutomationManager:
     ) -> AutomationRule:
         if data.trigger_event not in VALID_TRIGGERS:
             raise HTTPException(400, "automation.invalid_trigger")
-        if data.actions.get("type") not in VALID_ACTIONS:
-            raise HTTPException(400, "automation.invalid_action")
-
-        # ── BR-AUTO-02: at most 10 active rules per project ───────────────
-        from sqlalchemy import func as sql_func
-
-        count_result = await db.execute(
-            select(sql_func.count())
-            .select_from(AutomationRule)
-            .where(
-                AutomationRule.project_id == project_id,
-                AutomationRule.is_active.is_(True),
-            )
-        )
-        active_count = count_result.scalar_one()
-        if active_count >= 10:
-            raise HTTPException(
-                status_code=400,
-                detail="automation.rule_limit_exceeded",
-            )
+        validate_action(data.actions)
+        if data.is_active:
+            await self._check_active_limit(db, project_id)
 
         await self._reject_duplicate(
             db, project_id, data.trigger_event, data.conditions, data.actions
@@ -109,10 +93,11 @@ class AutomationManager:
         if data.conditions is not None:
             rule.conditions = data.conditions
         if data.actions is not None:
-            if data.actions.get("type") not in VALID_ACTIONS:
-                raise HTTPException(400, "automation.invalid_action")
+            validate_action(data.actions)
             rule.actions = data.actions
         if data.is_active is not None:
+            if data.is_active and not rule.is_active:
+                await self._check_active_limit(db, rule.project_id)
             rule.is_active = data.is_active
         await self._reject_duplicate(
             db,
@@ -125,6 +110,28 @@ class AutomationManager:
         await db.flush()
         await db.refresh(rule)
         return rule
+
+    async def _check_active_limit(
+        self, db: AsyncSession, project_id: uuid.UUID
+    ) -> None:
+        """BR-AUTO-02: at most MAX_ACTIVE_RULES active rules per project. Checked
+        whenever a rule becomes active: created active, updated or toggled on."""
+        from sqlalchemy import func as sql_func
+
+        active_count = (
+            await db.execute(
+                select(sql_func.count())
+                .select_from(AutomationRule)
+                .where(
+                    AutomationRule.project_id == project_id,
+                    AutomationRule.is_active.is_(True),
+                )
+            )
+        ).scalar_one()
+        if active_count >= MAX_ACTIVE_RULES:
+            raise HTTPException(
+                status_code=400, detail="automation.rule_limit_exceeded"
+            )
 
     async def _reject_duplicate(
         self,
@@ -150,6 +157,8 @@ class AutomationManager:
                 raise HTTPException(status_code=409, detail="automation.duplicate_rule")
 
     async def toggle(self, db: AsyncSession, rule: AutomationRule) -> AutomationRule:
+        if not rule.is_active:
+            await self._check_active_limit(db, rule.project_id)
         rule.is_active = not rule.is_active
         await db.flush()
         await db.refresh(rule)
