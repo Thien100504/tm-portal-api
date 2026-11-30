@@ -258,11 +258,37 @@ async def test_delete_forever_needs_the_project_name():
 
 @pytest.mark.asyncio
 async def test_purge_deletes_what_stayed_in_the_trash_too_long():
+    ids = [uuid.uuid4(), uuid.uuid4()]
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = ids
     db = MagicMock(commit=AsyncMock())
-    db.execute = AsyncMock(return_value=SimpleNamespace(rowcount=2))
-    assert await project_manager.purge_expired_trash(db) == 2
+    db.execute = AsyncMock(return_value=result)
+    cleanup = AsyncMock()
+    with patch("app.modules.notifications.service.delete_for_project", cleanup):
+        assert await project_manager.purge_expired_trash(db) == 2
     sql = str(db.execute.await_args.args[0])
     assert sql.startswith("DELETE FROM projects") and "deleted_at <" in sql
+    # their notifications are in worker.notify's own database
+    assert [c.args[0] for c in cleanup.await_args_list] == ids
+
+
+@pytest.mark.asyncio
+async def test_delete_forever_asks_worker_notify_to_drop_the_notifications():
+    project = _project(name="Web shop", is_deleted=True)
+    db = MagicMock(execute=AsyncMock(), commit=AsyncMock())
+    cleanup = AsyncMock()
+    with (
+        patch.object(
+            projects_router, "_trashed_project", AsyncMock(return_value=project)
+        ),
+        patch.object(
+            projects_router.notification_service, "delete_for_project", cleanup
+        ),
+    ):
+        await projects_router.delete_project_forever(
+            project.id, "Web shop", db=db, current_user=MagicMock()
+        )
+    cleanup.assert_awaited_once_with(project.id)
 
 
 @pytest.mark.asyncio

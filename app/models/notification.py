@@ -1,21 +1,19 @@
-from __future__ import annotations
+"""
+LEGACY: notifications now live in worker.notify's own database (it owns the
+schema and the data; portal-api reads them through its internal API). This
+model only keeps the old table known to Alembic until a later release drops it,
+once the rows are copied (worker.notify scripts/copy_legacy_notifications.py).
+"""
 
-"""
-Notification model — a personal notification for one user.
-"""
+from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, UUIDMixin
-
-if TYPE_CHECKING:
-    from .user import User
-
 
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -48,4 +46,3 @@ class Notification(UUIDMixin, Base):
     )
 
     # Relationships
-    user: Mapped[User] = relationship("User", back_populates="notifications")

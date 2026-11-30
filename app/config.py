@@ -7,7 +7,12 @@ Applies the singleton pattern with lru_cache to avoid re-initializing multiple t
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# the example value: refused when ENVIRONMENT=production
+DEFAULT_SECRET_KEY = "super-secret-change-me-in-production"
 
 
 class Settings(BaseSettings):
@@ -21,6 +26,11 @@ class Settings(BaseSettings):
 
     # Release tag (e.g. v1.1.0) or sha-<commit>, baked into the image by CI
     APP_VERSION: str = "dev"
+    # "production" turns on the start-up checks below (set by the prod compose)
+    ENVIRONMENT: str = "development"
+    # When Redis is down, refuse sign-in and token refresh (503) instead of
+    # skipping the lockout / rotation checks. None = on in production only.
+    AUTH_REDIS_FAIL_CLOSED: bool | None = None
 
     # --- Database ---
     DATABASE_URL: str = (
@@ -36,7 +46,7 @@ class Settings(BaseSettings):
     RABBITMQ_URL: str = "amqp://guest:guest@localhost:5672//"
 
     # --- JWT / Authentication ---
-    SECRET_KEY: str = "super-secret-change-me-in-production"
+    SECRET_KEY: str = DEFAULT_SECRET_KEY
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
@@ -83,6 +93,28 @@ class Settings(BaseSettings):
 
     # --- Telegram Bot ---
     TELEGRAM_BOT_TOKEN: str = ""
+
+    @property
+    def AUTH_FAIL_CLOSED(self) -> bool:
+        if self.AUTH_REDIS_FAIL_CLOSED is not None:
+            return self.AUTH_REDIS_FAIL_CLOSED
+        return self.ENVIRONMENT == "production"
+
+    @model_validator(mode="after")
+    def _production_secrets(self):
+        """Refuse to start in production with the example secrets: a known
+        SECRET_KEY lets anyone sign tokens; an empty INTERNAL_API_TOKEN would let
+        anyone on the network call worker.notify's internal API."""
+        if self.ENVIRONMENT != "production":
+            return self
+        problems = []
+        if self.SECRET_KEY == DEFAULT_SECRET_KEY or len(self.SECRET_KEY) < 32:
+            problems.append("SECRET_KEY must be a random value of 32+ characters")
+        if len(self.INTERNAL_API_TOKEN) < 24:
+            problems.append("INTERNAL_API_TOKEN must be set (24+ characters)")
+        if problems:
+            raise ValueError("ENVIRONMENT=production: " + "; ".join(problems))
+        return self
 
     @property
     def SYNC_DATABASE_URL(self) -> str:

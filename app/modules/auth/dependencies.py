@@ -34,8 +34,19 @@ async def _close(r) -> None:
         pass
 
 
+def auth_unavailable() -> HTTPException:
+    """Sign-in / refresh refused because the protections (lockout, single-use
+    refresh tokens) cannot be checked while Redis is down."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="auth.temporarily_unavailable",
+    )
+
+
 async def is_token_blacklisted(token: str) -> bool:
-    """Check the Redis blacklist. Fails open (returns False) if Redis is down."""
+    """Check the Redis blacklist. Fails open (returns False) if Redis is down:
+    every request would fail otherwise, and an access token lives 15 minutes.
+    Sign-in and refresh fail closed instead (AUTH_FAIL_CLOSED)."""
     r = None
     try:
         r = aioredis.from_url(get_settings().REDIS_URL)
@@ -79,6 +90,9 @@ async def revoke_once(token: str, payload: dict) -> bool:
         r = aioredis.from_url(get_settings().REDIS_URL)
         return bool(await r.set(f"{BLACKLIST_PREFIX}{token}", "1", nx=True, ex=ttl))
     except Exception:
+        if get_settings().AUTH_FAIL_CLOSED:
+            logger.error("Redis unavailable: token refresh refused (fail closed)")
+            raise auth_unavailable()
         logger.warning("Redis unavailable: refresh token rotation is not enforced")
         return True
     finally:
