@@ -15,6 +15,7 @@ from app.modules.tasks import schemas
 from app.modules.tasks import status as status_mod
 
 tasks_router = importlib.import_module("app.modules.tasks.router")
+status_router = importlib.import_module("app.modules.tasks.status_router")
 
 
 def _task(**kw):
@@ -99,27 +100,27 @@ async def test_dropping_a_card_in_another_column_takes_the_status_path():
     emit = AsyncMock()
     with (
         patch.object(
-            tasks_router.task_manager, "get_by_id", new=AsyncMock(return_value=task)
+            status_router.task_manager, "get_by_id", new=AsyncMock(return_value=task)
         ),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock()),
         ),
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=False),
         ),
         patch.object(
-            tasks_router.task_manager,
+            status_router.task_manager,
             "update_position",
             new=AsyncMock(return_value=task),
         ),
-        patch.object(tasks_router, "_change_status", new=change),
-        patch.object(tasks_router.task_events, "emit", new=emit),
+        patch.object(status_router, "_change_status", new=change),
+        patch.object(status_router.task_events, "emit", new=emit),
     ):
-        await tasks_router.update_task_position(
+        await status_router.update_task_position(
             task.id,
             schemas.TaskPositionUpdate(status="done"),
             MagicMock(),
@@ -137,27 +138,27 @@ async def test_reordering_within_a_column_is_not_a_status_change():
     emit = AsyncMock()
     with (
         patch.object(
-            tasks_router.task_manager, "get_by_id", new=AsyncMock(return_value=task)
+            status_router.task_manager, "get_by_id", new=AsyncMock(return_value=task)
         ),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock()),
         ),
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=False),
         ),
         patch.object(
-            tasks_router.task_manager,
+            status_router.task_manager,
             "update_position",
             new=AsyncMock(return_value=task),
         ),
-        patch.object(tasks_router, "_change_status", new=change),
-        patch.object(tasks_router.task_events, "emit", new=emit),
+        patch.object(status_router, "_change_status", new=change),
+        patch.object(status_router.task_events, "emit", new=emit),
     ):
-        await tasks_router.update_task_position(
+        await status_router.update_task_position(
             task.id,
             schemas.TaskPositionUpdate(status="todo"),
             MagicMock(),

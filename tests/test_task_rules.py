@@ -14,6 +14,7 @@ from app.modules.tasks import schemas
 from app.modules.tasks.manager import task_manager
 
 tasks_router = importlib.import_module("app.modules.tasks.router")
+status_router = importlib.import_module("app.modules.tasks.status_router")
 FORBIDDEN = HTTPException(status_code=403, detail="project.permission_denied")
 
 
@@ -121,13 +122,13 @@ async def test_assign_requires_access_to_the_project():
     with (
         patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=_task())),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock(side_effect=FORBIDDEN)),
         ),
     ):
         with pytest.raises(HTTPException) as exc:
-            await tasks_router.assign_task(
+            await status_router.assign_task(
                 uuid.uuid4(),
                 schemas.TaskAssign(assignee_id=None),
                 MagicMock(),
@@ -165,22 +166,22 @@ async def test_only_project_managers_override_rules_by_dragging(is_pm):
     with (
         patch.object(task_manager, "get_by_id", new=AsyncMock(return_value=task)),
         patch.object(
-            tasks_router,
+            status_router,
             "require_project_permission",
             new=MagicMock(return_value=AsyncMock()),
         ) as require,
         patch.object(
-            tasks_router.rbac_manager,
+            status_router.rbac_manager,
             "check_permission",
             new=AsyncMock(return_value=is_pm),
         ) as check,
         patch.object(
             task_manager, "update_position", new=AsyncMock(return_value=task)
         ) as move,
-        patch.object(tasks_router, "_change_status", new=AsyncMock()) as change,
-        patch.object(tasks_router.task_events, "emit", new=AsyncMock()),
+        patch.object(status_router, "_change_status", new=AsyncMock()) as change,
+        patch.object(status_router.task_events, "emit", new=AsyncMock()),
     ):
-        await tasks_router.update_task_position(
+        await status_router.update_task_position(
             task.id, schemas.TaskPositionUpdate(status="done"), MagicMock(), db, me
         )
     require.assert_called_once_with("task.update")

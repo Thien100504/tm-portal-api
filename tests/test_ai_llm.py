@@ -9,6 +9,7 @@ import pytest
 
 from app.modules.ai import llm
 from app.modules.ai import service as ai_service
+from app.modules.tasks.manager import task_manager
 
 
 def _settings(**overrides):
@@ -141,7 +142,7 @@ def test_history_keeps_complete_tool_turns():
         {"role": "tool", "tool_call_id": "c1", "content": "X"},
         {"role": "assistant", "content": "Found X"},
     ]
-    assert ai_service._complete_tool_turns(history) == history
+    assert ai_service.chat._complete_tool_turns(history) == history
 
 
 def test_history_drops_tool_results_whose_call_was_cut_off():
@@ -150,7 +151,7 @@ def test_history_drops_tool_results_whose_call_was_cut_off():
         {"role": "assistant", "content": "Found X"},
         {"role": "user", "content": "thanks"},
     ]
-    assert ai_service._complete_tool_turns(history) == history[1:]
+    assert ai_service.chat._complete_tool_turns(history) == history[1:]
 
 
 def test_history_drops_calls_missing_a_result_but_keeps_their_text():
@@ -163,7 +164,7 @@ def test_history_drops_calls_missing_a_result_but_keeps_their_text():
         {"role": "tool", "tool_call_id": "c1", "content": "X"},
         {"role": "user", "content": "and?"},
     ]
-    assert ai_service._complete_tool_turns(history) == [
+    assert ai_service.chat._complete_tool_turns(history) == [
         {"role": "assistant", "content": "Let me look"},
         {"role": "user", "content": "and?"},
     ]
@@ -242,7 +243,7 @@ async def _run_chat(rounds, history=(), session_project=None, create=None):
         patch.object(llm, "chat_model", return_value="m"),
         patch("redis.asyncio.from_url", return_value=redis_client),
         patch.object(
-            ai_service, "get_chat_messages", AsyncMock(return_value=list(history))
+            ai_service.chat, "get_chat_messages", AsyncMock(return_value=list(history))
         ),
         patch("app.modules.ai.tools.dispatch_tool_call", dispatch_mock),
     ):
@@ -416,9 +417,9 @@ async def test_tool_toasts_carry_an_i18n_key_and_params():
             "app.modules.rbac.manager.rbac_manager.check_permission",
             AsyncMock(return_value=True),
         ),
-        patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
-        patch.object(tools.task_manager, "update", AsyncMock()),
-        patch.object(tools, "change_task_status", AsyncMock()),
+        patch.object(task_manager, "get_by_id", AsyncMock(return_value=task)),
+        patch.object(task_manager, "update", AsyncMock()),
+        patch.object(tools.tasks, "change_task_status", AsyncMock()),
     ):
         result = await tools.dispatch_tool_call(
             call, project_id, SimpleNamespace(id=uuid.uuid4()), db
@@ -484,9 +485,9 @@ async def test_chat_status_change_goes_through_the_shared_status_path():
             "app.modules.rbac.manager.rbac_manager.check_permission",
             AsyncMock(return_value=True),
         ),
-        patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
-        patch.object(tools.task_manager, "update", update),
-        patch.object(tools, "change_task_status", update_status),
+        patch.object(task_manager, "get_by_id", AsyncMock(return_value=task)),
+        patch.object(task_manager, "update", update),
+        patch.object(tools.tasks, "change_task_status", update_status),
     ):
         result = await tools.dispatch_tool_call(
             _update_call(task.id, status="in_progress"),
@@ -527,8 +528,8 @@ async def test_a_refused_status_change_is_reported_not_claimed():
             "app.modules.rbac.manager.rbac_manager.check_permission",
             AsyncMock(return_value=True),
         ),
-        patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
-        patch.object(tools.task_manager, "update_status", refuse),
+        patch.object(task_manager, "get_by_id", AsyncMock(return_value=task)),
+        patch.object(task_manager, "update_status", refuse),
     ):
         result = await tools.dispatch_tool_call(
             _update_call(task.id, status="done"),
@@ -569,8 +570,8 @@ async def test_an_unknown_status_is_rejected_before_touching_the_task():
             "app.modules.rbac.manager.rbac_manager.check_permission",
             AsyncMock(return_value=True),
         ),
-        patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
-        patch.object(tools.task_manager, "update_status", update_status),
+        patch.object(task_manager, "get_by_id", AsyncMock(return_value=task)),
+        patch.object(task_manager, "update_status", update_status),
     ):
         result = await tools.dispatch_tool_call(
             _update_call(task.id, status="in progress"),
@@ -657,7 +658,7 @@ async def test_deleting_many_tasks_at_once_is_refused():
             "app.modules.rbac.manager.rbac_manager.check_permission",
             AsyncMock(return_value=True),
         ),
-        patch.object(tools.task_manager, "get_by_id", get),
+        patch.object(task_manager, "get_by_id", get),
     ):
         out = await tools.dispatch_tool_call(
             {

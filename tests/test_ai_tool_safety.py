@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from app.modules.ai import tools
+from app.modules.ai import pending_actions, tools
+from app.modules.tasks.manager import task_manager
 
 
 def _call(tool, **args):
@@ -128,10 +129,8 @@ async def test_delete_tool_only_asks_for_confirmation():
         id=uuid.uuid4(), project_id=PID, is_deleted=False, title="Viết API"
     )
     with (
-        patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=task)),
-        patch.object(
-            tools.pending_actions, "save", AsyncMock(return_value="tok123")
-        ) as save,
+        patch.object(task_manager, "get_by_id", AsyncMock(return_value=task)),
+        patch.object(pending_actions, "save", AsyncMock(return_value="tok123")) as save,
     ):
         out = await tools._delete_tasks(
             MagicMock(),
@@ -159,7 +158,7 @@ async def test_delete_limits_and_foreign_tasks():
     other = SimpleNamespace(
         id=uuid.uuid4(), project_id=uuid.uuid4(), is_deleted=False, title="x"
     )
-    with patch.object(tools.task_manager, "get_by_id", AsyncMock(return_value=other)):
+    with patch.object(task_manager, "get_by_id", AsyncMock(return_value=other)):
         out = await tools._delete_tasks(
             MagicMock(),
             {"task_ids": [str(other.id)]},
@@ -172,7 +171,7 @@ async def test_delete_limits_and_foreign_tasks():
 
 @pytest.mark.asyncio
 async def test_no_confirmation_without_a_chat_session():
-    out = await tools._ask_confirmation(
+    out = await tools.confirm._ask_confirmation(
         {"kind": "delete_tasks", "titles": ["x"]}, USER, None
     )
     assert "FAILED:" in out
@@ -221,7 +220,7 @@ async def test_confirmed_delete_soft_deletes_tasks_of_this_project_only():
             AsyncMock(return_value=True),
         ),
         patch.object(
-            tools.task_manager,
+            task_manager,
             "get_by_id",
             AsyncMock(side_effect=lambda _db, i: by_id.get(i)),
         ),
