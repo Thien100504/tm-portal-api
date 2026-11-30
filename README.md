@@ -41,4 +41,6 @@ make dev-backend
 Once running, the API docs are served at `http://localhost:8000/docs`.
 
 ## 🚀 CI/CD
-CI/CD is defined in `.gitlab-ci.yml` on the GitLab mirror: it tests, builds the Docker image and deploys to the VPS.
+GitHub Actions (`.github/workflows/ci.yml`, details in `docs/ci.md`): Lint, Format, Tests (coverage gate 80%), Migrations, the UI contract and Security (TruffleHog, CodeQL, OSV-Scanner, zizmor). Images for amd64 and arm64 are built on native runners once they pass and published to GHCR on `main` and version tags; the server pulls them itself (`deploy/update.sh`).
+
+In production (`ENVIRONMENT=production`) the API refuses to start with the example `SECRET_KEY` or one shorter than 32 characters, or without `INTERNAL_API_TOKEN`; and when Redis is down, sign-in and token refresh answer 503 instead of skipping the lockout and single-use refresh tokens (`AUTH_REDIS_FAIL_CLOSED`).

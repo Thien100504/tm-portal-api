@@ -11,7 +11,6 @@ from .base import Base, TimestampMixin, UUIDMixin
 
 if TYPE_CHECKING:
     from .automation import AutomationRule
-    from .notification import Notification
     from .project import Project, ProjectMember
     from .task import Comment, Task
 
@@ -63,7 +62,4 @@ class User(UUIDMixin, TimestampMixin, Base):
     )
     automation_rules: Mapped[list[AutomationRule]] = relationship(
         "AutomationRule", back_populates="creator"
-    )
-    notifications: Mapped[list[Notification]] = relationship(
-        "Notification", back_populates="user", cascade="all, delete-orphan"
     )

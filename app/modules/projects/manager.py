@@ -229,14 +229,20 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
 
         from sqlalchemy import delete
 
+        from app.modules.notifications import service as notification_service
+
         cutoff = datetime.now(UTC) - timedelta(days=TRASH_DAYS)
         result = await db.execute(
-            delete(Project).where(
-                Project.is_deleted.is_(True), Project.deleted_at < cutoff
-            )
+            delete(Project)
+            .where(Project.is_deleted.is_(True), Project.deleted_at < cutoff)
+            .returning(Project.id)
         )
+        purged = list(result.scalars().all())
         await db.commit()
-        return result.rowcount or 0
+        # their notifications live in worker.notify's own database
+        for project_id in purged:
+            await notification_service.delete_for_project(project_id)
+        return len(purged)
 
     async def soft_delete(
         self, db: AsyncSession, project: Project, user_id: uuid.UUID
