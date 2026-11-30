@@ -107,3 +107,6 @@ def _no_publish_backoff(monkeypatch):
     import app.events.publisher as publisher
 
     monkeypatch.setattr(publisher, "_sleep", lambda _s: None)
+    # the process-wide RabbitMQ connection and outbox client must not leak between tests
+    monkeypatch.setattr(publisher, "_shared", None)
+    monkeypatch.setattr(publisher, "_sync_redis", None)

@@ -263,7 +263,7 @@ class _FakeRedis:
 
 @pytest.mark.asyncio
 async def test_a_token_works_once_and_expires():
-    with patch.object(pending_actions.aioredis, "from_url", return_value=_FakeRedis()):
+    with patch.object(pending_actions, "redis_client", return_value=_FakeRedis()):
         token = await pending_actions.save({"kind": "delete_tasks"})
         assert _FakeRedis.store[f"ai:pending:{token}"][1] == pending_actions.TTL_SECONDS
         assert await pending_actions.take(token) == {"kind": "delete_tasks"}

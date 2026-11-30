@@ -619,9 +619,7 @@ async def test_get_current_user_blacklisted():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
         pytest.raises(HTTPException) as exc,
     ):
         await get_current_user(token="tok", db=AsyncMock())
@@ -646,9 +644,7 @@ async def test_get_current_user_redis_down_fail_open():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
     ):
         result = await get_current_user(token="tok", db=db)
     assert result == user
@@ -665,9 +661,7 @@ async def test_get_current_user_no_sub():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
         pytest.raises(Exception),
     ):
         await get_current_user(token="tok", db=AsyncMock())
@@ -684,9 +678,7 @@ async def test_get_current_user_invalid_uuid():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
         pytest.raises(Exception),
     ):
         await get_current_user(token="tok", db=AsyncMock())
@@ -707,9 +699,7 @@ async def test_get_current_user_not_found_in_db():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
         pytest.raises(Exception),
     ):
         await get_current_user(token="tok", db=db)
@@ -733,9 +723,7 @@ async def test_get_current_user_inactive():
 
     with (
         patch("app.modules.auth.dependencies.decode_token", return_value=payload),
-        patch(
-            "app.modules.auth.dependencies.aioredis.from_url", return_value=mock_redis
-        ),
+        patch("app.modules.auth.dependencies.redis_client", return_value=mock_redis),
         pytest.raises(HTTPException) as exc,
     ):
         await get_current_user(token="tok", db=db)

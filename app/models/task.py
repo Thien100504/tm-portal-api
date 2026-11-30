@@ -4,7 +4,17 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, SoftDeleteMixin, TimestampMixin, UUIDMixin
@@ -55,6 +65,16 @@ class Task(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
 
     # ── Composite indexes for the most common query patterns ─────────
     __table_args__ = (
+        # the values the board, filters and automation know; the API schemas
+        # check them too, these keep the data right whatever writes it
+        CheckConstraint(
+            "status IN ('todo', 'in_progress', 'review', 'done')",
+            name="ck_tasks_status",
+        ),
+        CheckConstraint(
+            "priority IN ('low', 'medium', 'high')", name="ck_tasks_priority"
+        ),
+        CheckConstraint("type IN ('story', 'task', 'bug')", name="ck_tasks_type"),
         # Kanban page load: WHERE project_id = ? AND is_deleted = false
         Index("ix_tasks_project_deleted", "project_id", "is_deleted"),
         # Status filter: WHERE project_id = ? AND is_deleted = false AND status = ?

@@ -3,9 +3,9 @@
 import logging
 import time
 
-import redis.asyncio as aioredis
 from fastapi import Depends, HTTPException
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -21,7 +21,7 @@ async def chat_rate_limit(
     settings = get_settings()
     key = f"chat:rate:{current_user.id}:{int(time.time() // 60)}"
     try:
-        r = aioredis.from_url(settings.REDIS_URL)
+        r = redis_client()
         try:
             count = await r.incr(key)
             if count == 1:

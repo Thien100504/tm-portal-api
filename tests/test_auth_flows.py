@@ -30,7 +30,7 @@ from app.modules.auth.security import (
 settings = get_settings()
 # the package re-exports `router` (the APIRouter), so load the module itself
 auth_router = importlib.import_module("app.modules.auth.router")
-REDIS = "app.modules.auth.dependencies.aioredis.from_url"
+REDIS = "app.modules.auth.dependencies.redis_client"
 
 
 class FakeRedis:

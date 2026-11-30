@@ -6,7 +6,6 @@ This repository contains the full Backend, DB and Message Broker source code for
 - **Backend:** Python 3.11, FastAPI, SQLAlchemy 2.0, Alembic
 - **Database:** PostgreSQL 15
 - **Cache / PubSub:** Redis 7
-- **Message Broker:** RabbitMQ 3
 - **Message broker:** RabbitMQ (events to worker.notify and ai-worker; publisher confirms + Redis outbox)
 - **Reverse Proxy:** Nginx
 

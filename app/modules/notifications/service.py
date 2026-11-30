@@ -19,6 +19,7 @@ import uuid
 import httpx
 from fastapi import HTTPException
 
+from app.core.redis import redis_client
 from app.config import get_settings
 from app.events.publisher import publish_reliably
 
@@ -127,9 +128,7 @@ def _publish_notification_sync(payload: dict) -> None:
 async def push_via_redis(data: dict) -> None:
     """Push notification to Redis for WebSocket delivery (best-effort)."""
     try:
-        import redis.asyncio as aioredis
-
-        client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        client = redis_client(decode=True)
         user_id = data.get("user_id")
         if user_id:
             channel = f"notifications:{user_id}"

@@ -270,7 +270,9 @@ async def test_push_via_redis_success():
 
     with patch("app.modules.notifications.service.settings") as mock_settings:
         mock_settings.REDIS_URL = "redis://localhost:6379"
-        with patch("redis.asyncio.from_url", return_value=mock_client):
+        with patch(
+            "app.modules.notifications.service.redis_client", return_value=mock_client
+        ):
             await push_via_redis({"user_id": str(uuid.uuid4()), "title": "Test"})
     mock_client.publish.assert_awaited_once()
 
@@ -284,7 +286,9 @@ async def test_push_via_redis_no_user_id():
 
     with patch("app.modules.notifications.service.settings") as mock_settings:
         mock_settings.REDIS_URL = "redis://localhost:6379"
-        with patch("redis.asyncio.from_url", return_value=mock_client):
+        with patch(
+            "app.modules.notifications.service.redis_client", return_value=mock_client
+        ):
             await push_via_redis({"title": "No user"})
     mock_client.publish.assert_not_awaited()
 
