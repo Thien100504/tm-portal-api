@@ -166,7 +166,11 @@ services:
     restart: unless-stopped
     command: ["python", "main.py", "all"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-taskmanager}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-taskmanager}
+      # its own database (created and migrated by worker.notify on start), not
+      # portal-api's; the old rows are copied once with
+      # scripts/copy_legacy_notifications.py (see deploy/README.md)
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-taskmanager}:${POSTGRES_PASSWORD}@postgres:5432/${NOTIFY_POSTGRES_DB:-taskmanager_notify}
+      NOTIFY_MODE: all
       REDIS_URL: redis://redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-taskmanager}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       NOTIFICATION_EXCHANGE: task_manager

@@ -18,6 +18,23 @@ Files in this folder live in `/opt/taskmanager` on the server, next to its `.env
 
 Copy dumps off the server too (another machine or object storage): a dump on the same disk does not survive losing the server.
 
+## worker.notify's own database
+
+Notifications live in worker.notify's own database (`NOTIFY_POSTGRES_DB`, default
+`taskmanager_notify`), which it creates and migrates when it starts. Moving an
+existing server (once, after pulling a worker.notify that has its own database):
+
+```bash
+./backup.sh pre-split                      # a dump of taskmanager first
+docker compose -f docker-compose.prod.yml up -d notify   # creates + migrates taskmanager_notify
+docker compose -f docker-compose.prod.yml exec notify \
+  python -m scripts.copy_legacy_notifications \
+  "postgresql+asyncpg://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/taskmanager"
+```
+
+The copy can run again safely (rows already there are skipped). portal-api's old
+`notifications` table stays until a later release drops it.
+
 ## Going back to an earlier release
 
 ```

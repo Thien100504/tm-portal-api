@@ -8,6 +8,7 @@ from app.database import get_db
 from app.models.user import User
 from app.modules.auth import google, password_reset, schemas, security
 from app.modules.auth.dependencies import (
+    auth_unavailable,
     blacklist_token,
     issued_before_password_change,
     optional_oauth2_scheme,
@@ -90,7 +91,10 @@ async def login(
     except HTTPException:
         raise
     except Exception:
-        pass  # fail-open: if Redis is down, sign-in still works
+        # Redis down: the lockout cannot be checked. Production refuses sign-in
+        # rather than allowing unlimited password guesses (AUTH_FAIL_CLOSED)
+        if settings.AUTH_FAIL_CLOSED:
+            raise auth_unavailable()
 
     user = await user_manager.get_by_email(db, email=email)
     # an account made through Google has no password until it sets one
@@ -263,7 +267,9 @@ async def refresh_token(
         is_blacklisted = await r.exists(f"refresh_blacklist:{request.refresh_token}")
         await r.aclose()
     except Exception:
-        is_blacklisted = False  # fail-open: Redis down → allow refresh
+        if settings.AUTH_FAIL_CLOSED:
+            raise auth_unavailable()
+        is_blacklisted = False  # development: Redis down → allow refresh
     if is_blacklisted:
         raise HTTPException(status_code=401, detail="auth.invalid_token")
 

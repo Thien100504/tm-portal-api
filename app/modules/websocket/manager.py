@@ -58,8 +58,10 @@ class ConnectionManager:
         websocket: WebSocket,
         project_id: uuid.UUID | None = None,
         user_id: str | None = None,
+        accepted: bool = False,
     ):
-        await websocket.accept()
+        if not accepted:  # already accepted to read the auth message
+            await websocket.accept()
         if project_id:
             self.active_connections[project_id].append(websocket)
         if user_id:

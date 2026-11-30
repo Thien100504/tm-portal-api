@@ -11,6 +11,7 @@ from app.modules.auth.dependencies import get_current_active_user
 from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
 from app.models.project import Project
+from app.modules.notifications import service as notification_service
 from app.modules.projects.manager import TRASH_DAYS, project_manager
 from app.modules.projects.schemas import (
     ProjectCreate,
@@ -202,6 +203,8 @@ async def delete_project_forever(
         raise HTTPException(status_code=400, detail="project.confirm_name_mismatch")
     await db.execute(delete(Project).where(Project.id == project.id))
     await db.commit()
+    # its notifications live in worker.notify's own database
+    await notification_service.delete_for_project(project.id)
 
 
 @router.post("/{project_id}/archive", response_model=ProjectResponse)

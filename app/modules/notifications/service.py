@@ -34,6 +34,23 @@ _HEADERS = (
 )
 
 
+async def delete_for_project(project_id: uuid.UUID) -> None:
+    """A project was deleted for good: delete its notifications in worker.notify's
+    database (no foreign key cascades across the two databases). Best effort: a
+    failure is logged; the notifications then only point to a missing project."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:
+            resp = await client.delete(
+                f"{_BASE}/internal/notifications",
+                params={"project_id": str(project_id)},
+            )
+            resp.raise_for_status()
+    except Exception as exc:
+        logger.warning(
+            "Could not delete the notifications of project %s: %s", project_id, exc
+        )
+
+
 # ── Query helpers (proxy to notification service HTTP API) ─────────
 
 
