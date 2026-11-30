@@ -5,8 +5,8 @@ Files in this folder live in `/opt/taskmanager` on the server, next to its `.env
 | Script | What it does |
 |---|---|
 | `update.sh` | Pulls the images for `TAG` / `NOTIFY_TAG`, backs up the database when an image changed (new images migrate it on start), then starts them |
-| `backup.sh` | `pg_dump` of the database into `backups/` (7 daily, 4 weekly, 5 before each update / rollback) |
-| `restore.sh <dump>` | Replaces the database with a dump (backs up the current data first) |
+| `backup.sh` | `pg_dump` of portal-api's database and worker.notify's own one into `backups/` (7 daily, 4 weekly, 5 before each update / rollback, per database) |
+| `restore.sh <dump>` | Replaces a database with a dump: `taskmanager_notify-*` files go into worker.notify's, the others into portal-api's (backs up the current data first) |
 | `rollback.sh <vX.Y.Z\|latest> [--dry-run]` | Moves portal-api + portal-ui to another release, downgrading the database first when that release is older |
 
 ## Cron (root)
@@ -25,11 +25,11 @@ Notifications live in worker.notify's own database (`NOTIFY_POSTGRES_DB`, defaul
 existing server (once, after pulling a worker.notify that has its own database):
 
 ```bash
-./backup.sh pre-split                      # a dump of taskmanager first
-docker compose -f docker-compose.prod.yml up -d notify   # creates + migrates taskmanager_notify
-docker compose -f docker-compose.prod.yml exec notify \
-  python -m scripts.copy_legacy_notifications \
-  "postgresql+asyncpg://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/taskmanager"
+sudo ./backup.sh pre-update                # a dump of taskmanager first
+sudo docker compose -f docker-compose.prod.yml up -d notify   # creates + migrates taskmanager_notify
+# source = the same server and credentials, portal-api's database (POSTGRES_DB)
+sudo docker compose -f docker-compose.prod.yml exec -T notify sh -c \
+  'python -m scripts.copy_legacy_notifications "${DATABASE_URL%/*}/taskmanager"'
 ```
 
 The copy can run again safely (rows already there are skipped). portal-api's old
