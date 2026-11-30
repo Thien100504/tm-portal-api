@@ -589,3 +589,25 @@ async def test_password_change_stamps_password_changed_at():
         and "current_password" not in captured
         and "password" not in captured
     )
+
+
+def test_token_from_the_same_second_as_a_password_change():
+    """iat is kept to the microsecond: a token issued 0.3 s before the change is
+    refused, one issued 0.3 s after it is not (int seconds let the first pass)."""
+    from app.modules.auth.dependencies import issued_before_password_change
+
+    changed = datetime(2026, 11, 30, 12, 0, 0, 500_000, tzinfo=UTC)
+    user = SimpleNamespace(password_changed_at=changed)
+    assert (
+        issued_before_password_change({"iat": changed.timestamp() - 0.3}, user) is True
+    )
+    assert (
+        issued_before_password_change({"iat": changed.timestamp() + 0.3}, user) is False
+    )
+
+
+def test_tokens_with_a_precise_iat_decode():
+    from app.modules.auth.security import create_access_token, decode_token
+
+    payload = decode_token(create_access_token(subject=str(uuid.uuid4())))
+    assert payload and isinstance(payload["iat"], float)

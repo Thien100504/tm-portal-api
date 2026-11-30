@@ -160,7 +160,7 @@ def issued_before_password_change(payload: dict, user: User) -> bool:
     iat = payload.get("iat")
     if not changed or iat is None:
         return False
-    return float(iat) < int(changed.timestamp())
+    return float(iat) < changed.timestamp()
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
