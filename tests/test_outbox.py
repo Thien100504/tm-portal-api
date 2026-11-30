@@ -109,8 +109,20 @@ async def test_one_publish_per_commit_however_many_events():
 
 def _row(n, key="task.created"):
     return SimpleNamespace(
-        id=n, routing_key=key, payload={"n": n}, attempts=0, last_error=None
+        id=n,
+        routing_key=key,
+        payload={"n": n},
+        attempts=0,
+        last_error=None,
+        next_attempt_at=None,
     )
+
+
+@pytest.fixture(autouse=True)
+def _broker_up():
+    outbox._broker_down_until = 0.0
+    yield
+    outbox._broker_down_until = 0.0
 
 
 def _session_with(rows):
@@ -140,12 +152,18 @@ async def test_dispatch_publishes_in_order_and_deletes_what_the_broker_took():
     ):
         assert await real_dispatch() == 2
     assert [c.args[0].id for c in db.delete.await_args_list] == [1, 3]
-    # nothing listens to the AI jobs yet (ai-worker off): kept, tried again later,
+    # nothing listens to the AI jobs yet (ai-worker off): kept, tried again in 30 s,
     # and it does not hold back the events after it
     assert rows[1].attempts == 1 and rows[1].last_error.startswith("unroutable")
+    wait = (rows[1].next_attempt_at - datetime.now(UTC)).total_seconds()
+    assert 25 < wait <= 30
     db.commit.assert_awaited_once()
     query = str(db.execute.await_args.args[0].compile(dialect=postgresql.dialect()))
     assert "ORDER BY event_outbox.id" in query and "SKIP LOCKED" in query
+    assert (
+        "event_outbox.next_attempt_at IS NULL OR event_outbox.next_attempt_at <="
+        in query
+    )
 
 
 @pytest.mark.asyncio
@@ -161,7 +179,50 @@ async def test_dispatch_stops_when_the_broker_is_down():
     ):
         assert await real_dispatch() == 0
     assert publish.call_count == 1  # the rest waits for the next dispatch
-    assert rows[0].attempts == 1 and rows[1].attempts == 0
+    # the broker failed, not the event: nothing counted, no delay added
+    assert rows[0].attempts == 0 and rows[0].next_attempt_at is None
+    assert rows[0].last_error.startswith("AMQPConnectionError")
+    db.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_long_broker_outage_never_drops_an_event():
+    # RabbitMQ down while users keep working: every action used to count an
+    # attempt against the oldest event, which was dropped after 20 of them
+    row = _row(1)
+    row.attempts = outbox.MAX_ATTEMPTS - 1  # even one step from the limit
+    db, cm = _session_with([row])
+    with (
+        patch("app.database.AsyncSessionLocal", return_value=cm),
+        patch(
+            "app.events.publisher.publish_once", return_value="ConnectionClosed: down"
+        ),
+    ):
+        for _ in range(50):
+            await real_dispatch()
+    db.delete.assert_not_awaited()
+    assert row.attempts == outbox.MAX_ATTEMPTS - 1
+
+
+@pytest.mark.asyncio
+async def test_unroutable_events_wait_longer_each_time_up_to_an_hour():
+    row = _row(1, "task.ai.estimate")
+    db, cm = _session_with([row])
+    waits = []
+    with (
+        patch("app.database.AsyncSessionLocal", return_value=cm),
+        patch(
+            "app.events.publisher.publish_once",
+            return_value="unroutable: no queue bound",
+        ),
+    ):
+        for _ in range(10):
+            await real_dispatch()
+            waits.append(
+                round((row.next_attempt_at - datetime.now(UTC)).total_seconds() / 30)
+                * 30
+            )
+    assert waits == [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]
     db.delete.assert_not_awaited()
 
 
@@ -182,6 +243,28 @@ async def test_a_poison_event_is_dropped_after_max_attempts():
 
 
 # ── kick: one dispatch at a time per process ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_requests_stop_trying_for_a_moment_after_a_broker_failure():
+    row = _row(1)
+    db, cm = _session_with([row])
+    with (
+        patch("app.database.AsyncSessionLocal", return_value=cm),
+        patch(
+            "app.events.publisher.publish_once",
+            return_value="AMQPConnectionError: down",
+        ),
+        patch.object(
+            outbox, "dispatch", AsyncMock(side_effect=real_dispatch)
+        ) as dispatch,
+    ):
+        await real_kick()  # tries, the broker fails
+        await real_kick()  # within the cooldown: no attempt, the request goes on
+        assert dispatch.await_count == 1
+        outbox._broker_down_until = 0.0  # the cooldown is over
+        await real_kick()
+        assert dispatch.await_count == 2
 
 
 @pytest.mark.asyncio
