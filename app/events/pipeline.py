@@ -2,8 +2,13 @@
 Event Pipeline Framework — inspired by OpenStack TaskFlow.
 
 Features:
-  - Linear flow with automatic revert on failure
-  - Parallel flow for independent handlers (asyncio.gather)
+  - Linear flow: a failed sequential step reverts the steps done so far and
+    stops the pipeline (later steps depend on it, e.g. stakeholders before
+    notifications)
+  - Parallel flow for independent, best-effort handlers (asyncio.gather): a
+    failure there is logged and recorded, nothing is reverted and the pipeline
+    goes on (a failed audit write or WebSocket push must not stop the
+    notifications)
   - Retry policy with exponential backoff
   - Conditional execution via should_run()
   - Execution persistence for audit trail
@@ -154,6 +159,8 @@ class Pipeline:
 
         for step in self.handlers:
             if isinstance(step, Parallel):
+                # best-effort side effects: a failure is logged and recorded
+                # (results, pipeline_executions) and the next steps still run
                 step_results = await self._run_parallel(step, ctx)
                 results.extend(step_results)
                 for r in step_results:
@@ -164,12 +171,13 @@ class Pipeline:
                         if h:
                             completed_handlers.append(h)
                     elif r.status == "failed":
-                        await self._revert(
-                            completed_handlers,
-                            ctx,
-                            Exception(r.error or "parallel handler failed"),
+                        logger.warning(
+                            "[%s] %s: parallel handler %s failed, continuing: %s",
+                            self.name,
+                            ctx.event_type,
+                            r.handler_name,
+                            r.error,
                         )
-                        break
             else:
                 result = await self._run_handler(step, ctx)
                 results.append(result)

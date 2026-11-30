@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.events.publisher import publish_reliably
+from app.events import outbox
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.projects.dependencies import require_project_permission
@@ -17,11 +17,6 @@ from app.modules.tasks.manager import task_manager
 from app.modules.workspaces.features import require_feature
 
 router = APIRouter()
-
-
-# ── Helper for AI events (simple RabbitMQ publish) ───────────────────
-def _publish_rabbitmq(routing_key: str, payload: dict):
-    publish_reliably(routing_key, payload)
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -45,8 +40,9 @@ async def request_ai_breakdown(
         raise HTTPException(status_code=404, detail="task.not_found")
     await require_project_permission("task.update")(task.project_id, db, current_user)
 
-    background_tasks.add_task(
-        _publish_rabbitmq,
+    # published once the request commits (app.events.outbox)
+    outbox.enqueue(
+        db,
         "task.ai.breakdown",
         {
             "task_id": str(task.id),
@@ -75,8 +71,9 @@ async def request_ai_estimate(
         raise HTTPException(status_code=404, detail="task.not_found")
     await require_project_permission("task.update")(task.project_id, db, current_user)
 
-    background_tasks.add_task(
-        _publish_rabbitmq,
+    # published once the request commits (app.events.outbox)
+    outbox.enqueue(
+        db,
         "task.ai.estimate",
         {
             "task_id": str(task.id),

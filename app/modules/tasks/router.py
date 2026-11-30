@@ -56,7 +56,7 @@ async def create_task(
     await db.refresh(task)
 
     await automation_manager.execute_rules(db, task.project_id, "task.created", task)
-    await db.commit()
+    await db.flush()
     await db.refresh(task)
 
     extra = {}
@@ -70,6 +70,8 @@ async def create_task(
     await task_events.emit(
         db, background_tasks, "task.created", task, actor=current_user, extra=extra
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
     return task
 
 
@@ -161,8 +163,6 @@ async def update_task(
             context={"old_priority": old_priority, "new_priority": task.priority},
         )
 
-    await db.commit()
-
     await task_events.emit(
         db,
         background_tasks,
@@ -171,6 +171,8 @@ async def update_task(
         actor=current_user,
         extra={"changes": task_in.model_dump(exclude_unset=True)},
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
     await db.refresh(task)
     return task
 
@@ -193,11 +195,11 @@ async def delete_task(
         )
 
     await task_manager.soft_delete(db, task, current_user.id)
-    await db.commit()
-
     await task_events.emit(
         db, background_tasks, "task.deleted", task, actor=current_user
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
 
 
 # The other task endpoints. They are added after the routes above, so the

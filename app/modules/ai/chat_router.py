@@ -124,18 +124,25 @@ async def resolve_chat_action(
     result = await execute_pending(db, action, current_user)
     # keep the outcome in the conversation, for the user and the model
     vi = body.lang == "vi"
-    if result["kind"] == "delete_tasks":
-        note = (
-            f"Đã xoá {result['count']} task."
-            if vi
-            else f"Deleted {result['count']} task(s)."
-        )
-    else:
-        note = (
-            f'Đã xoá rule "{result["name"]}".'
-            if vi
-            else f'Deleted rule "{result["name"]}".'
-        )
+    notes = {
+        "delete_tasks": (
+            f"Đã xoá {result['count']} task.",
+            f"Deleted {result['count']} task(s).",
+        ),
+        "delete_rule": (
+            f'Đã xoá rule "{result.get("name")}".',
+            f'Deleted rule "{result.get("name")}".',
+        ),
+        "complete_sprint": (
+            f'Đã kết thúc sprint "{result.get("name")}".',
+            f'Completed sprint "{result.get("name")}".',
+        ),
+        "complete_phase": (
+            f'Đã hoàn thành giai đoạn "{result.get("name")}".',
+            f'Completed phase "{result.get("name")}".',
+        ),
+    }
+    note = notes[result["kind"]][0 if vi else 1]
     db.add(AIChatMessage(session_id=session.id, role="assistant", content=note))
     await db.commit()
     return ChatActionResult(status="done", **result)

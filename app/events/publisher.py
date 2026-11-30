@@ -6,17 +6,18 @@ to the matching consumers by routing_key.
 
 Delivery: the channel uses publisher confirms and every message is mandatory, so
 a publish only counts when the broker has stored it in at least one queue.
-publish_reliably() retries, and when RabbitMQ still refuses (down, or no queue
-bound yet because worker.notify never started) it keeps the event in a Redis
-list (the outbox); flush_outbox(), called by automation-worker every scan,
-publishes those again. An event is lost only if RabbitMQ and Redis both fail.
+Events are not published from here directly: they are written to the
+event_outbox table in the transaction of the change (app.events.outbox), which
+calls publish_once() after the commit and deletes the row once confirmed.
+
+The Redis list "events:outbox" of the previous versions is only drained now
+(flush_outbox, called by automation-worker), so nothing queued there before an
+upgrade is lost.
 """
 
 import json
 import logging
 import threading
-import time
-from datetime import UTC, datetime
 from typing import Any
 
 import pika
@@ -30,9 +31,6 @@ logger = logging.getLogger(__name__)
 EXCHANGE_NAME = "task_manager"
 EXCHANGE_TYPE = "topic"
 OUTBOX_KEY = "events:outbox"
-OUTBOX_MAX = 10_000
-PUBLISH_ATTEMPTS = 3
-_sleep = time.sleep  # patched in tests
 
 
 class EventPublisher:
@@ -93,7 +91,8 @@ class EventPublisher:
         if "event" not in payload_to_send:
             payload_to_send["event"] = routing_key
 
-        cid = correlation_id_var.get("-")
+        # an outbox event keeps the correlation id of the request that made it
+        cid = payload_to_send.get("correlation_id") or correlation_id_var.get("-")
         if cid != "-":
             payload_to_send["correlation_id"] = cid
 
@@ -181,46 +180,22 @@ def _publish_shared(routing_key: str, payload: dict[str, Any]) -> None:
             raise
 
 
-def _to_outbox(routing_key: str, payload: dict[str, Any], reason: str) -> None:
-    item = {
-        "routing_key": routing_key,
-        "payload": payload,
-        "reason": reason,
-        "at": datetime.now(UTC).isoformat(),
-    }
+def publish_once(routing_key: str, payload: dict[str, Any]) -> str | None:
+    """One confirmed publish. None when the broker stored the event, else why
+    not ("unroutable: ..." when no queue is bound to the key). Never raises."""
     try:
-        r = _redis()
-        r.rpush(OUTBOX_KEY, json.dumps(item, default=str, ensure_ascii=False))
-        r.ltrim(OUTBOX_KEY, -OUTBOX_MAX, -1)
-        logger.warning("Event %s kept in the outbox (%s)", routing_key, reason)
-    except Exception:
-        logger.exception(
-            "Event %s LOST: RabbitMQ (%s) and Redis both failed", routing_key, reason
-        )
-
-
-def publish_reliably(routing_key: str, payload: dict[str, Any]) -> bool:
-    """Publish with broker confirmation; retry, then keep the event in the outbox.
-    True when RabbitMQ stored it now. Never raises."""
-    reason = ""
-    for attempt in range(PUBLISH_ATTEMPTS):
-        try:
-            _publish_shared(routing_key, payload)
-            return True
-        except UnroutableError:
-            reason = "no queue bound"
-            break  # nothing listens yet: retrying right away cannot help
-        except Exception as exc:  # connection refused, nack, timeout
-            reason = f"{type(exc).__name__}: {exc}"[:200]
-            if attempt < PUBLISH_ATTEMPTS - 1:
-                _sleep(0.2 * 2**attempt)
-    _to_outbox(routing_key, payload, reason)
-    return False
+        _publish_shared(routing_key, payload)
+        return None
+    except UnroutableError:
+        return "unroutable: no queue bound"
+    except Exception as exc:  # connection refused, nack, timeout
+        return f"{type(exc).__name__}: {exc}"[:200]
 
 
 def flush_outbox(limit: int = 500) -> int:
-    """Publish the events kept in the outbox, oldest first. Stops at the first
-    failure (the event goes back to the front). Returns how many were sent."""
+    """Publish the events left in the Redis outbox of the previous versions,
+    oldest first. Stops at the first failure (the event goes back to the
+    front). Returns how many were sent."""
     try:
         r = _redis()
         if not r.llen(OUTBOX_KEY):

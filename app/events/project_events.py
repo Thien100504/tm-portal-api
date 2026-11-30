@@ -7,6 +7,7 @@ import logging
 from fastapi import BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.events import outbox
 from app.events.pipeline import EventContext, EventHandler, Parallel, Pipeline
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
@@ -32,14 +33,15 @@ class WebSocketHandler(EventHandler):
     name = "websocket"
 
     async def handle(self, ctx: EventContext) -> None:
-        await manager.broadcast_to_project(
-            ctx.task.id,
-            {
-                "action": "invalidate",
-                "entity": "members",
-                "actor_id": str(ctx.actor.id),
-            },
-        )
+        project_id, actor_id = ctx.task.id, str(ctx.actor.id)
+
+        async def push() -> None:
+            await manager.broadcast_to_project(
+                project_id,
+                {"action": "invalidate", "entity": "members", "actor_id": actor_id},
+            )
+
+        await outbox.after_commit(ctx.db, push)
 
 
 class NotificationHandler(EventHandler):

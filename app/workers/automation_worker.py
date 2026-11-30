@@ -23,7 +23,9 @@ import pika
 from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.events.pipeline import purge_old_executions
+from app.events import outbox
 from app.events.publisher import flush_outbox
+from app.workers.heartbeat import beat
 from app.logging_config import setup_logging
 from app.modules.automation.time_triggers import scan_time_triggers
 from app.modules.projects.manager import TRASH_DAYS, project_manager
@@ -56,7 +58,10 @@ def _delete_legacy_queue() -> None:
 
 
 async def scan_once() -> dict[str, int]:
-    # events RabbitMQ refused earlier (down, or worker.notify not started yet)
+    # events waiting in the outbox table (RabbitMQ down, worker.notify not
+    # started, or an API process stopped right after its commit)
+    await outbox.dispatch()
+    # the Redis outbox of versions before 1.0.20 (drained, no longer written)
     await asyncio.to_thread(flush_outbox)
     async with AsyncSessionLocal() as db:
         fired = await scan_time_triggers(db)
@@ -89,6 +94,7 @@ async def run() -> None:
     while not _stop.is_set():
         try:
             fired = await scan_once()
+            beat()  # only after a scan that worked
             if any(fired.values()):
                 logger.info("⚡ Time triggers fired: %s", fired)
         except Exception:
