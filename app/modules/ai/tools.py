@@ -44,7 +44,7 @@ from app.modules.tasks.status import change_task_status
 
 logger = logging.getLogger(__name__)
 
-PRIORITIES = ["low", "medium", "high", "urgent"]
+PRIORITIES = ["low", "medium", "high"]  # the board knows these three only
 TASK_STATUSES = ("todo", "in_progress", "review", "done")
 EPIC_STATUSES = ["open", "in_progress", "done"]
 

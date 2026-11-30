@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,7 +38,12 @@ async def get_roles(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List the roles available for a project/workspace."""
+    """List the roles available for a project/workspace. A workspace's own roles
+    are listed only for its owner, its members and system admins."""
+    if workspace_id and not await rbac_manager.can_see_workspace(
+        db, current_user, workspace_id
+    ):
+        raise HTTPException(status_code=403, detail="workspace.forbidden")
     return await rbac_manager.get_roles(db, scope, workspace_id)
 
 

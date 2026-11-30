@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.ai.limits import chat_rate_limit
 from app.database import get_db
 from app.models.user import User
 from app.models.ai import AIChatMessage
@@ -140,7 +141,7 @@ async def resolve_chat_action(
     return ChatActionResult(status="done", **result)
 
 
-@router.post("/sessions/{session_id}/stream")
+@router.post("/sessions/{session_id}/stream", dependencies=[Depends(chat_rate_limit)])
 async def stream_chat_reply(
     session_id: uuid.UUID,
     body: ChatMessageInput,

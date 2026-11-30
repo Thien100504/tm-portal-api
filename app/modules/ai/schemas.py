@@ -90,7 +90,8 @@ class ChatMessage(BaseModel):
 
 
 class ChatMessageInput(BaseModel):
-    content: str
+    # a long paste would be sent to the model up to MAX_TOOL_ROUNDS + 1 times
+    content: str = Field(..., min_length=1, max_length=4000)
     lang: str = "vi"
     # the browser's IANA time zone (e.g. "Asia/Ho_Chi_Minh"), so "today" is the user's day
     tz: str | None = Field(None, max_length=64)

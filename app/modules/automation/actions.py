@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.events.publisher import EventPublisher
+from app.events.publisher import publish_reliably
 from app.models.automation import AutomationRule
 from app.models.task import Task
 
@@ -42,11 +42,24 @@ class SetStatusAction(ActionHandler):
     name = "set_status"
 
     async def execute(self, db, rule, task, value):
+        """Moves the task through task_manager.update_status, so a rule obeys the
+        same board rules as a person: no done while sub-tasks are open, no
+        in_progress while a dependency is unfinished."""
+        from fastapi import HTTPException
+
+        from app.modules.tasks.manager import task_manager
+
         valid = {"todo", "in_progress", "review", "done"}
-        if value in valid and task.status != value:
-            task.status = value
-            return True
-        return False
+        if value not in valid or task.status == value:
+            return False
+        try:
+            await task_manager.update_status(db, task, value)
+        except HTTPException as exc:
+            logger.info(
+                "Rule %s: set_status %s refused (%s)", rule.id, value, exc.detail
+            )
+            return False
+        return True
 
 
 class SetPriorityAction(ActionHandler):
@@ -223,30 +236,25 @@ class _AIAction(ActionHandler):
     routing_key: str = ""
 
     async def execute(self, db, rule, task, value):
-        try:
-            with EventPublisher() as pub:
-                pub.publish(
-                    self.routing_key,
-                    {
-                        "task_id": str(task.id),
-                        "title": task.title,
-                        "description": task.description or "",
-                        "project_id": str(task.project_id),
-                        "actor_id": str(rule.created_by) if rule.created_by else None,
-                    },
-                )
-            logger.info(
-                "Published %s for task %s via rule '%s'",
-                self.routing_key,
-                task.id,
-                rule.name,
-            )
-            return True
-        except Exception:
-            logger.exception(
-                "Failed to publish %s for task %s", self.routing_key, task.id
-            )
-            return False
+        from starlette.concurrency import run_in_threadpool
+
+        payload = {
+            "task_id": str(task.id),
+            "title": task.title,
+            "description": task.description or "",
+            "project_id": str(task.project_id),
+            "actor_id": str(rule.created_by) if rule.created_by else None,
+        }
+        # confirmed publish off the event loop; kept in the outbox if refused
+        sent = await run_in_threadpool(publish_reliably, self.routing_key, payload)
+        logger.info(
+            "%s %s for task %s via rule '%s'",
+            "Published" if sent else "Queued in outbox",
+            self.routing_key,
+            task.id,
+            rule.name,
+        )
+        return True
 
 
 class AIGenerateSubtasksAction(_AIAction):

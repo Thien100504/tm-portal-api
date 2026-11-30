@@ -7,7 +7,7 @@ This repository contains the full Backend, DB and Message Broker source code for
 - **Database:** PostgreSQL 15
 - **Cache / PubSub:** Redis 7
 - **Message Broker:** RabbitMQ 3
-- **Task Queue:** Celery + RabbitMQ
+- **Message broker:** RabbitMQ (events to worker.notify and ai-worker; publisher confirms + Redis outbox)
 - **Reverse Proxy:** Nginx
 
 ## ⚡ Quick Start (Local Development)

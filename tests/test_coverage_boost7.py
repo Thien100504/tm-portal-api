@@ -46,9 +46,7 @@ async def test_base_manager_update():
 def test_sprint_publish_sync_exception():
     from app.events.sprint_events import _publish_sync
 
-    with patch(
-        "app.events.sprint_events.EventPublisher", side_effect=Exception("conn")
-    ):
+    with patch("app.events.publisher.EventPublisher", side_effect=Exception("conn")):
         _publish_sync("sprint.updated", {"data": "test"})  # should not raise
 
 
@@ -108,7 +106,7 @@ async def test_sprint_websocket_handler_started():
 def test_task_publish_sync_exception():
     from app.events.task_events import _publish_sync
 
-    with patch("app.events.task_events.EventPublisher", side_effect=Exception("conn")):
+    with patch("app.events.publisher.EventPublisher", side_effect=Exception("conn")):
         _publish_sync("task.updated", {})  # should not raise
 
 

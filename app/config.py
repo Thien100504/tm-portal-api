@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     AI_TASK_MODEL: str = ""
     # Room for the reply; Vietnamese and reasoning models need far more than 512
     AI_MAX_TOKENS: int = 4096
+    # chat abuse limits: message length, messages per user per minute
+    AI_CHAT_MAX_CHARS: int = 4000
+    AI_CHAT_PER_MINUTE: int = 10
 
     # --- CORS (GAP-01 fix) ---
     CORS_ORIGINS: list[str] = [

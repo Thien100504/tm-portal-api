@@ -95,7 +95,10 @@ class EventHandler:
         raise NotImplementedError
 
     async def revert(self, ctx: EventContext, error: Exception) -> None:
-        pass
+        """Undo this handler's work when a later step fails. The task / sprint
+        handlers run after the data is committed and only cause side effects
+        that are safe on their own (log, WebSocket nudge, publish), so none of
+        them needs to undo anything; the hook stays for handlers that would."""
 
 
 # ── Handler Result ───────────────────────────────────────────────────────────
@@ -295,10 +298,26 @@ class Pipeline:
             ],
             "timestamp": datetime.now(UTC).isoformat(),
         }
-        ctx.background_tasks.add_task(_persist_execution, record)
+        _spawn(_persist_execution(record))
 
 
 # ── Persistence ──────────────────────────────────────────────────────────────
+
+# Audit records are written by tasks of their own on the event loop, not by the
+# request's BackgroundTasks: FastAPI runs background tasks before it closes the
+# request's dependencies, so a background task that opens a database session
+# waits for a second pool connection while the request still holds its first.
+# With a small pool (DB_POOL_SIZE=3, overflow 2) five concurrent writes were
+# enough for every request to wait on another one until the 30 s pool timeout.
+_running: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    """Run coro on the loop, detached from the request; keep a reference so the
+    task is not garbage-collected before it finishes."""
+    task = asyncio.get_running_loop().create_task(coro)
+    _running.add(task)
+    task.add_done_callback(_running.discard)
 
 
 async def _persist_execution(record: dict) -> None:
@@ -323,6 +342,23 @@ async def _persist_execution(record: dict) -> None:
             await db.commit()
     except Exception:
         logger.warning("Failed to persist pipeline execution", exc_info=True)
+
+
+async def purge_old_executions(db: AsyncSession, days: int) -> int:
+    """Delete audit records older than `days` (run by automation-worker), so the
+    table does not grow with every event forever."""
+    from datetime import timedelta
+
+    from sqlalchemy import delete
+
+    from app.models.pipeline import PipelineExecution
+
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    result = await db.execute(
+        delete(PipelineExecution).where(PipelineExecution.created_at < cutoff)
+    )
+    await db.commit()
+    return result.rowcount or 0
 
 
 # ── Pipeline Registry ────────────────────────────────────────────────────────

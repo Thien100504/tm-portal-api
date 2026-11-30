@@ -21,7 +21,7 @@ from app.events.pipeline import (
     Pipeline,
     RetryPolicy,
 )
-from app.events.publisher import EventPublisher
+from app.events.publisher import publish_reliably
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
@@ -31,11 +31,9 @@ logger = logging.getLogger(__name__)
 
 
 def _publish_sync(routing_key: str, payload: dict):
-    try:
-        with EventPublisher() as pub:
-            pub.publish(routing_key, payload)
-    except Exception:
-        logger.exception("RabbitMQ publish failed: %s", routing_key)
+    """Runs after the response (BackgroundTasks): confirmed publish with retries,
+    kept in the outbox if RabbitMQ still refuses (app.events.publisher)."""
+    publish_reliably(routing_key, payload)
 
 
 class MetadataHandler(EventHandler):

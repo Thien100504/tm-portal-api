@@ -99,3 +99,11 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 #     db_session.add(user)
 #     await db_session.commit()
 #     return user
+
+
+@pytest.fixture(autouse=True)
+def _no_publish_backoff(monkeypatch):
+    """publish_reliably waits between attempts; tests need not."""
+    import app.events.publisher as publisher
+
+    monkeypatch.setattr(publisher, "_sleep", lambda _s: None)

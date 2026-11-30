@@ -109,7 +109,7 @@ WORKSPACE_TOOLS = [
                     "description": {"type": "string"},
                     "priority": {
                         "type": "string",
-                        "enum": ["low", "medium", "high", "urgent"],
+                        "enum": ["low", "medium", "high"],
                     },
                     "sprint": {
                         "type": "string",

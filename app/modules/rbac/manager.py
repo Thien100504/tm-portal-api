@@ -163,6 +163,26 @@ class RBACManager:
         perms = await self.get_user_permissions(db, user_id, workspace_id, project_id)
         return permission_code in perms
 
+    async def can_see_workspace(
+        self, db: AsyncSession, user: User, workspace_id: uuid.UUID
+    ) -> bool:
+        """Owner, member (not removed) or system admin."""
+        if getattr(user, "system_role", None) == "admin":
+            return True
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
+        if ws is None:
+            return False
+        if ws.owner_id == user.id:
+            return True
+        member = await db.scalar(
+            select(WorkspaceMember.user_id).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == user.id,
+                WorkspaceMember.is_deleted.is_(False),
+            )
+        )
+        return member is not None
+
     async def _check_workspace_admin_access(
         self, db: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID
     ) -> bool:

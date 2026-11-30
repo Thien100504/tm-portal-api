@@ -30,7 +30,9 @@ def create_access_token(
         )
     to_encode = {
         "exp": expire,
-        "iat": datetime.utcnow(),
+        # to the microsecond: a token from just before a password change, even
+        # in the same second, is recognised as older than the change
+        "iat": datetime.now(UTC).timestamp(),
         "jti": uuid.uuid4().hex,  # makes every token unique, even within the same second
         "sub": str(subject),
         "type": "access",
@@ -50,7 +52,9 @@ def create_refresh_token(
         expire = datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     to_encode = {
         "exp": expire,
-        "iat": datetime.utcnow(),
+        # to the microsecond: a token from just before a password change, even
+        # in the same second, is recognised as older than the change
+        "iat": datetime.now(UTC).timestamp(),
         "jti": uuid.uuid4().hex,  # makes every token unique, even within the same second
         "sub": str(subject),
         "type": "refresh",

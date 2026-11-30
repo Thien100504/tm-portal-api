@@ -23,7 +23,7 @@ from app.events.pipeline import (
     Pipeline,
     RetryPolicy,
 )
-from app.events.publisher import EventPublisher
+from app.events.publisher import publish_reliably
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
@@ -171,11 +171,9 @@ class StakeholderHandler(EventHandler):
 
 
 def _publish_sync(routing_key: str, payload: dict):
-    try:
-        with EventPublisher() as pub:
-            pub.publish(routing_key, payload)
-    except Exception:
-        logger.exception("RabbitMQ publish failed: %s", routing_key)
+    """Runs after the response (BackgroundTasks): confirmed publish with retries,
+    kept in the outbox if RabbitMQ still refuses (app.events.publisher)."""
+    publish_reliably(routing_key, payload)
 
 
 # These events also send an in-app notification directly (emit_direct_notification),
@@ -196,6 +194,9 @@ class RabbitMQHandler(EventHandler):
     async def handle(self, ctx: EventContext) -> None:
         project = await ctx.db.get(Project, ctx.task.project_id)
         project_chat_id = project.telegram_chat_id if project else None
+        # With a project group chat, every stakeholder's message would go to the
+        # same group: send it once, plus once per member thread (different topics)
+        group_sent = False
 
         for user_id in ctx.stakeholders:
             user = await ctx.db.get(User, user_id)
@@ -225,6 +226,10 @@ class RabbitMQHandler(EventHandler):
                 member = member_result.scalars().first()
                 if member and member.telegram_thread_id:
                     payload["telegram_thread_id"] = member.telegram_thread_id
+                elif group_sent:
+                    payload.pop("telegram_chat_id", None)
+                else:
+                    group_sent = True
 
             ctx.background_tasks.add_task(_publish_sync, ctx.event_type, payload)
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.events.publisher import EventPublisher
+from app.events.publisher import publish_reliably
 from app.events.task_events import task_events
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -28,11 +28,7 @@ logger = logging.getLogger(__name__)
 
 # ── Helper for AI events (simple RabbitMQ publish) ───────────────────
 def _publish_rabbitmq(routing_key: str, payload: dict):
-    try:
-        with EventPublisher() as pub:
-            pub.publish(routing_key, payload)
-    except Exception:
-        logger.exception("Failed to publish %s", routing_key)
+    publish_reliably(routing_key, payload)
 
 
 # ═════════════════════════════════════════════════════════════════════
