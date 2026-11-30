@@ -13,7 +13,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.events.task_events import task_events
 from app.modules.ai import llm, tools
+from app.modules.automation.manager import automation_manager
+from app.modules.epics.manager import epic_manager
+from app.modules.phases.manager import phase_manager
+from app.modules.sprints.manager import sprint_manager
+from app.modules.tasks.manager import task_manager
 from app.modules.workspaces.features import feature_on, workspace_features
 from tests.test_ai_llm import _chunk, _run_chat
 
@@ -158,7 +164,7 @@ def test_only_scrum_projects_get_sprint_tools():
     ],
 )
 def test_sprint_allowed(features, methodology, allowed):
-    assert tools._sprint_allowed(features, methodology) is allowed
+    assert tools.schema._sprint_allowed(features, methodology) is allowed
 
 
 @pytest.mark.asyncio
@@ -188,7 +194,7 @@ async def test_the_phase_gate_is_explained_and_only_overridden_on_request(allowe
             status_code=400, detail="phase.error_previous_not_done"
         )
     )
-    with patch.object(tools.phase_manager, "start", gate):
+    with patch.object(phase_manager, "start", gate):
         out = await tools.dispatch_tool_call(
             _call("start_phase", phase_id=str(phase.id)),
             project_id,
@@ -202,7 +208,7 @@ async def test_the_phase_gate_is_explained_and_only_overridden_on_request(allowe
     assert gate.await_args.args[2] is False  # no override unless asked
 
     ok = AsyncMock()
-    with patch.object(tools.phase_manager, "start", ok):
+    with patch.object(phase_manager, "start", ok):
         out = await tools.dispatch_tool_call(
             _call("start_phase", phase_id=str(phase.id), override=True),
             project_id,
@@ -218,7 +224,7 @@ async def test_the_phase_gate_is_explained_and_only_overridden_on_request(allowe
 @pytest.mark.asyncio
 async def test_a_tool_of_a_feature_that_is_off_is_refused(allowed):
     sprint_create = AsyncMock()
-    with patch.object(tools.sprint_manager, "create", sprint_create):
+    with patch.object(sprint_manager, "create", sprint_create):
         out = await tools.dispatch_tool_call(
             _call("create_sprint", name="Sprint 1"),
             uuid.uuid4(),
@@ -240,7 +246,7 @@ async def test_create_sprint_works_and_says_ok(allowed):
     db = _db()
     created = SimpleNamespace(name="Sprint 1: AI")
     create = AsyncMock(return_value=created)
-    with patch.object(tools.sprint_manager, "create", create):
+    with patch.object(sprint_manager, "create", create):
         out = await tools.dispatch_tool_call(
             _call("create_sprint", name="Sprint 1: AI", start_date="2026-12-01"),
             project_id,
@@ -263,7 +269,7 @@ async def test_create_sprint_works_and_says_ok(allowed):
 async def test_a_failing_write_is_undone_in_a_savepoint_not_a_rollback(allowed):
     db = _db()
     with patch.object(
-        tools.sprint_manager, "create", AsyncMock(side_effect=RuntimeError("boom"))
+        sprint_manager, "create", AsyncMock(side_effect=RuntimeError("boom"))
     ):
         out = await tools.dispatch_tool_call(
             _call("create_sprint", name="Sprint 1"),
@@ -289,8 +295,8 @@ async def test_a_refusal_explains_why_in_plain_words(allowed):
         side_effect=HTTPException(status_code=400, detail="sprint.error_already_active")
     )
     with (
-        patch.object(tools.sprint_manager, "get", AsyncMock(return_value=sprint)),
-        patch.object(tools.sprint_manager, "start_sprint", refuse),
+        patch.object(sprint_manager, "get", AsyncMock(return_value=sprint)),
+        patch.object(sprint_manager, "start_sprint", refuse),
     ):
         out = await tools.dispatch_tool_call(
             _call("start_sprint", sprint_id=str(sprint.id)),
@@ -327,7 +333,7 @@ async def test_the_same_open_task_is_never_created_twice(allowed):
     db = _db()
     db.scalar.return_value = SimpleNamespace(title="Setup CI", status="todo")
     create = AsyncMock()
-    with patch.object(tools.task_manager, "create_task", create):
+    with patch.object(task_manager, "create_task", create):
         out = await tools.dispatch_tool_call(
             _call("create_task", title="setup ci"),
             uuid.uuid4(),
@@ -355,9 +361,9 @@ async def test_a_personal_task_is_assigned_by_the_task_manager(allowed):
     )
     create = AsyncMock(return_value=created)
     with (
-        patch.object(tools.task_manager, "create_task", create),
-        patch.object(tools.automation_manager, "execute_rules", AsyncMock()),
-        patch.object(tools.task_events, "emit", AsyncMock()),
+        patch.object(task_manager, "create_task", create),
+        patch.object(automation_manager, "execute_rules", AsyncMock()),
+        patch.object(task_events, "emit", AsyncMock()),
     ):
         out = await tools.dispatch_tool_call(
             _call("create_task", title="Viết báo cáo", assignee="someone"),
@@ -377,21 +383,24 @@ async def test_assignee_names_are_resolved_among_project_members(allowed):
     me = SimpleNamespace(id=uuid.uuid4())
     an = SimpleNamespace(id=uuid.uuid4(), full_name="Nguyen Van An", email="an@x.io")
     binh = SimpleNamespace(id=uuid.uuid4(), full_name="Tran Binh", email="binh@x.io")
-    with patch.object(tools, "_members", AsyncMock(return_value=[an, binh])):
+    with patch.object(tools.common, "_members", AsyncMock(return_value=[an, binh])):
         project_id = uuid.uuid4()
         db = _db()
-        assert await tools._resolve_assignee(db, project_id, "me", me) == (me.id, None)
-        assert await tools._resolve_assignee(db, project_id, "an@x.io", me) == (
+        assert await tools.common._resolve_assignee(db, project_id, "me", me) == (
+            me.id,
+            None,
+        )
+        assert await tools.common._resolve_assignee(db, project_id, "an@x.io", me) == (
             an.id,
             None,
         )
-        assert await tools._resolve_assignee(db, project_id, "binh", me) == (
+        assert await tools.common._resolve_assignee(db, project_id, "binh", me) == (
             binh.id,
             None,
         )
-        _, error = await tools._resolve_assignee(db, project_id, "Chi", me)
+        _, error = await tools.common._resolve_assignee(db, project_id, "Chi", me)
         assert "no project member matches 'Chi'" in error
-        _, error = await tools._resolve_assignee(db, project_id, "n", me)
+        _, error = await tools.common._resolve_assignee(db, project_id, "n", me)
         assert "matches several members" in error
 
 
@@ -402,7 +411,7 @@ async def test_listing_rules_works_whatever_their_number(allowed):
         for i in range(3)
     ]
     with patch.object(
-        tools.automation_manager, "list_by_project", AsyncMock(return_value=rules)
+        automation_manager, "list_by_project", AsyncMock(return_value=rules)
     ):
         out = await tools.dispatch_tool_call(
             _call("list_automations"),
@@ -424,7 +433,7 @@ async def test_create_epic_in_the_project(allowed):
     db = _db()
     db.get.return_value = SimpleNamespace(workspace_id=workspace_id)
     create = AsyncMock(return_value=SimpleNamespace(name="Thanh toán"))
-    with patch.object(tools.epic_manager, "create", create):
+    with patch.object(epic_manager, "create", create):
         out = await tools.dispatch_tool_call(
             _call("create_epic", name="Thanh toán", due_date="2026-12-31"),
             project_id,
@@ -443,8 +452,8 @@ async def test_a_workspace_wide_epic_is_not_changed_from_a_project_chat(allowed)
     epic = SimpleNamespace(id=uuid.uuid4(), project_id=None, is_deleted=False)
     update = AsyncMock()
     with (
-        patch.object(tools.epic_manager, "get", AsyncMock(return_value=epic)),
-        patch.object(tools.epic_manager, "update", update),
+        patch.object(epic_manager, "get", AsyncMock(return_value=epic)),
+        patch.object(epic_manager, "update", update),
     ):
         out = await tools.dispatch_tool_call(
             _call("update_epic", epic_id=str(epic.id), status="done"),
@@ -570,7 +579,7 @@ async def test_a_waterfall_project_prompt_lists_its_phases():
         patch.object(llm, "async_client", return_value=client),
         patch.object(llm, "chat_model", return_value="m"),
         patch("redis.asyncio.from_url", return_value=redis_client),
-        patch.object(ai_service, "get_chat_messages", AsyncMock(return_value=[])),
+        patch.object(ai_service.chat, "get_chat_messages", AsyncMock(return_value=[])),
         patch(
             "app.modules.phases.manager.phase_manager.list_phases",
             AsyncMock(return_value=phases),
@@ -604,9 +613,9 @@ def _sprints():
 async def test_sprints_are_found_by_name_current_or_backlog():
     s1, s2, s3 = sprints = _sprints()
     with patch.object(
-        tools.sprint_manager, "get_sprints_by_project", AsyncMock(return_value=sprints)
+        sprint_manager, "get_sprints_by_project", AsyncMock(return_value=sprints)
     ):
-        resolve = lambda value: tools._resolve_sprint(_db(), uuid.uuid4(), value)  # noqa: E731
+        resolve = lambda value: tools.common._resolve_sprint(_db(), uuid.uuid4(), value)  # noqa: E731
         assert await resolve("current") == (s2.id, "Sprint 2", None)
         assert await resolve("payments") == (s3.id, s3.name, None)
         assert await resolve("backlog") == (None, None, None)
@@ -630,13 +639,13 @@ async def test_create_task_in_the_current_sprint(allowed):
     create = AsyncMock(return_value=created)
     with (
         patch.object(
-            tools.sprint_manager,
+            sprint_manager,
             "get_sprints_by_project",
             AsyncMock(return_value=sprints),
         ),
-        patch.object(tools.task_manager, "create_task", create),
-        patch.object(tools.automation_manager, "execute_rules", AsyncMock()),
-        patch.object(tools.task_events, "emit", AsyncMock()),
+        patch.object(task_manager, "create_task", create),
+        patch.object(automation_manager, "execute_rules", AsyncMock()),
+        patch.object(task_events, "emit", AsyncMock()),
     ):
         out = await tools.dispatch_tool_call(
             _call("create_task", title="Pay", priority="high", sprint="current"),
