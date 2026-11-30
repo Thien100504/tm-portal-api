@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Shutdown:
       - Stop the listener, dispose the DB engine.
     """
-    print("Task Manager API is starting up...")
+    logger.info("Task Manager API starting up")
 
     # Shared Redis pool for broadcasts (avoids per-call connection overhead)
     init_redis_pool(settings.REDIS_URL)
@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # --- Shutdown ---
-    print("Task Manager API dang tat...")
+    logger.info("Task Manager API shutting down")
     listener_task.cancel()
     try:
         await asyncio.wait_for(listener_task, timeout=5.0)
