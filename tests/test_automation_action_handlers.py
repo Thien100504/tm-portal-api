@@ -147,21 +147,17 @@ async def test_custom_notification_goes_to_the_assignee():
 
 
 @pytest.mark.asyncio
-async def test_ai_actions_hand_the_task_to_the_ai_worker():
-    sent = []
-    with patch.object(
-        a, "publish_reliably", lambda key, payload: sent.append((key, payload)) or True
-    ):
-        assert (
-            await a.AIGenerateSubtasksAction().execute(MagicMock(), RULE, _task(), None)
-            is True
-        )
-        assert (
-            await a.AIAutoEstimateAction().execute(MagicMock(), RULE, _task(), None)
-            is True
-        )
-    assert [k for k, _ in sent] == ["task.ai.breakdown", "task.ai.estimate"]
-    assert sent[0][1]["actor_id"] == str(RULE.created_by)
+async def test_ai_actions_hand_the_task_to_the_ai_worker(outbox_events):
+    assert (
+        await a.AIGenerateSubtasksAction().execute(MagicMock(), RULE, _task(), None)
+        is True
+    )
+    assert (
+        await a.AIAutoEstimateAction().execute(MagicMock(), RULE, _task(), None) is True
+    )
+    # queued in the rule's transaction (outbox), published after the commit
+    assert [k for k, _ in outbox_events] == ["task.ai.breakdown", "task.ai.estimate"]
+    assert outbox_events[0][1]["actor_id"] == str(RULE.created_by)
 
 
 @pytest.mark.asyncio

@@ -44,11 +44,11 @@ async def add_dependency(
         db, task=task, depends_on_id=dep_in.depends_on_id
     )
     await db.flush()
-    await db.commit()
-
     await task_events.emit(
         db, background_tasks, "task.updated", task, actor=current_user
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
     await db.refresh(dep)
     return dep
 
@@ -70,11 +70,11 @@ async def remove_dependency(
 
     await task_manager.remove_dependency(db, task=task, depends_on_id=depends_on_id)
     await db.flush()
-    await db.commit()
-
     await task_events.emit(
         db, background_tasks, "task.updated", task, actor=current_user
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -128,9 +128,10 @@ async def apply_cascade_deadline(
 
     count = await task_manager.cascade_deadlines(db, task_id, request.delta_days)
     if count > 0:
-        await db.commit()
         await task_events.emit(
             db, background_tasks, "task.updated", task, actor=current_user
         )
+        # the event (outbox) commits together with the new deadlines
+        await db.commit()
 
     return {"status": "ok", "updated_count": count}

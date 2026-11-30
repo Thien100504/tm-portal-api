@@ -1,4 +1,4 @@
-"""Event delivery (publisher confirms + outbox), automation guards, chat limits,
+"""Event delivery (publisher confirms, Redis outbox drain), automation guards, chat limits,
 WebSocket re-checks, Telegram group de-duplication, audit retention, stale
 lookback, workspace role listing."""
 
@@ -52,50 +52,41 @@ def _publisher_cm(pub):
 # ── 1. publisher confirms + outbox ──────────────────────────────────────
 
 
-def test_publish_reliably_success():
+def test_publish_once_reports_success_as_none():
     pub = MagicMock()
     with patch.object(publisher, "EventPublisher", return_value=pub):
-        assert publisher.publish_reliably("task.created", {"a": 1}) is True
+        assert publisher.publish_once("task.created", {"a": 1}) is None
     pub.publish.assert_called_once_with("task.created", {"a": 1})
 
 
-def test_unroutable_event_goes_to_the_outbox_without_retrying():
+def test_publish_once_says_when_no_queue_is_bound():
     pub = MagicMock()
     pub.publish.side_effect = UnroutableError([])
-    r = FakeRedis()
-    with (
-        patch.object(publisher, "EventPublisher", return_value=pub),
-        patch.object(publisher, "_redis", return_value=r),
+    with patch.object(publisher, "EventPublisher", return_value=pub):
+        reason = publisher.publish_once("task.ai.breakdown", {"a": 1})
+    assert reason.startswith("unroutable")
+    assert pub.publish.call_count == 1  # retried by the outbox later, not now
+
+
+def test_publish_once_never_raises_when_the_broker_is_down():
+    with patch.object(
+        publisher, "EventPublisher", side_effect=AMQPConnectionError("down")
     ):
-        assert publisher.publish_reliably("task.created", {"a": 1}) is False
-    assert pub.publish.call_count == 1
-    item = json.loads(r.lists[publisher.OUTBOX_KEY][0])
-    assert item["routing_key"] == "task.created" and item["reason"] == "no queue bound"
+        reason = publisher.publish_once("sprint.started", {"s": 1})
+    assert reason.startswith("AMQPConnectionError")
 
 
-def test_broker_down_retries_then_keeps_the_event():
-    r = FakeRedis()
-    with (
-        patch.object(
-            publisher, "EventPublisher", side_effect=AMQPConnectionError("down")
-        ) as ep,
-        patch.object(publisher, "_redis", return_value=r),
-    ):
-        assert publisher.publish_reliably("sprint.started", {"s": 1}) is False
-    assert ep.call_count == publisher.PUBLISH_ATTEMPTS
-    assert r.llen(publisher.OUTBOX_KEY) == 1
-
-
-def test_lost_only_when_redis_fails_too():
-    with (
-        patch.object(
-            publisher, "EventPublisher", side_effect=AMQPConnectionError("down")
-        ),
-        patch.object(publisher, "_redis", side_effect=ConnectionError("redis down")),
-    ):
-        assert (
-            publisher.publish_reliably("task.created", {}) is False
-        )  # logged, no exception
+def test_publish_keeps_the_correlation_id_stored_with_the_event():
+    channel = MagicMock()
+    conn = MagicMock(is_open=True)
+    conn.channel.return_value = channel
+    with patch.object(publisher.pika, "BlockingConnection", return_value=conn):
+        publisher.EventPublisher().publish("task.created", {"correlation_id": "req-1"})
+    body = json.loads(channel.basic_publish.call_args.kwargs["body"])
+    assert body["correlation_id"] == "req-1"
+    assert (
+        channel.basic_publish.call_args.kwargs["properties"].correlation_id == "req-1"
+    )
 
 
 def test_flush_outbox_publishes_in_order_and_stops_at_a_failure():
@@ -416,7 +407,7 @@ async def test_websocket_token_from_before_a_password_change_is_refused():
 
 
 @pytest.mark.asyncio
-async def test_group_chat_gets_one_message_per_event():
+async def test_group_chat_gets_one_message_per_event(outbox_events):
     from app.events import task_events
 
     users = {
@@ -444,7 +435,7 @@ async def test_group_chat_gets_one_message_per_event():
         background_tasks=MagicMock(),
     )
     await task_events.RabbitMQHandler().handle(ctx)
-    payloads = [c.args[2] for c in ctx.background_tasks.add_task.call_args_list]
+    payloads = [payload for _key, payload in outbox_events]
     assert len(payloads) == 3
     assert sum("telegram_chat_id" in p for p in payloads) == 1
 
@@ -617,14 +608,15 @@ def test_publisher_connection_is_reused_and_reopened_after_a_failure():
     pubs = [MagicMock(), MagicMock()]
     pubs[0]._connection.is_open = True
     with patch.object(publisher, "EventPublisher", side_effect=pubs) as ep:
-        assert publisher.publish_reliably("task.created", {"n": 1})
-        assert publisher.publish_reliably("task.created", {"n": 2})
+        assert publisher.publish_once("task.created", {"n": 1}) is None
+        assert publisher.publish_once("task.created", {"n": 2}) is None
         assert ep.call_count == 1  # one connection for both events
         pubs[0].publish.side_effect = AMQPConnectionError("lost")
-        assert publisher.publish_reliably("task.created", {"n": 3})
-    assert ep.call_count == 2  # dropped and reopened
-    pubs[0].close.assert_called_once()
-    pubs[1].publish.assert_called_once_with("task.created", {"n": 3})
+        assert publisher.publish_once("task.created", {"n": 3}) is not None
+        pubs[0].close.assert_called_once()  # the broken connection is dropped
+        assert publisher.publish_once("task.created", {"n": 4}) is None
+    assert ep.call_count == 2  # and a new one opened
+    pubs[1].publish.assert_called_once_with("task.created", {"n": 4})
 
 
 # ── shared Redis pool ──

@@ -48,7 +48,6 @@ async def change_task_status(
         task,
         context={"old_status": old_status, "new_status": task.status},
     )
-    await db.commit()
 
     await task_events.emit(
         db,
@@ -65,6 +64,8 @@ async def change_task_status(
 
     if task.status == "done" and old_status != "done":
         await _on_completed(db, background_tasks, task, actor)
+    # one transaction: the move, what it unblocked, and every event (outbox)
+    await db.commit()
     return task
 
 
@@ -112,7 +113,7 @@ async def _on_completed(
         await automation_manager.execute_rules(
             db, waiting.project_id, "task.unblocked", waiting
         )
-    await db.commit()
+    await db.flush()
 
     for waiting in unblocked:
         if waiting.assignee_id:

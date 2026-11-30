@@ -21,19 +21,13 @@ from app.events.pipeline import (
     Pipeline,
     RetryPolicy,
 )
-from app.events.publisher import publish_reliably
+from app.events import outbox
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
 from app.modules.websocket.manager import manager
 
 logger = logging.getLogger(__name__)
-
-
-def _publish_sync(routing_key: str, payload: dict):
-    """Runs after the response (BackgroundTasks): confirmed publish with retries,
-    kept in the outbox if RabbitMQ still refuses (app.events.publisher)."""
-    publish_reliably(routing_key, payload)
 
 
 class MetadataHandler(EventHandler):
@@ -101,23 +95,21 @@ class WebSocketHandler(EventHandler):
     name = "websocket"
 
     async def handle(self, ctx: EventContext) -> None:
-        await manager.broadcast_to_project(
-            ctx.task.project_id,
-            {
-                "action": "invalidate",
-                "entity": "sprints",
-                "actor_id": str(ctx.actor.id),
-            },
-        )
+        # values taken now: push() runs after the commit
+        project_id, actor_id = ctx.task.project_id, str(ctx.actor.id)
+        entities = ["sprints"]
         if ctx.event_type in ("sprint.completed", "sprint.reopened"):
-            await manager.broadcast_to_project(
-                ctx.task.project_id,
-                {
-                    "action": "invalidate",
-                    "entity": "tasks",
-                    "actor_id": str(ctx.actor.id),
-                },
-            )
+            entities.append("tasks")  # unfinished tasks moved
+
+        async def push() -> None:
+            for entity in entities:
+                await manager.broadcast_to_project(
+                    project_id,
+                    {"action": "invalidate", "entity": entity, "actor_id": actor_id},
+                )
+
+        # clients refetch on this signal: send it once the change is committed
+        await outbox.after_commit(ctx.db, push)
 
 
 class NotificationHandler(EventHandler):
@@ -171,7 +163,7 @@ class RabbitMQHandler(EventHandler):
             "telegram_chat_id": project.telegram_chat_id,
             "channels": ["telegram"],
         }
-        ctx.background_tasks.add_task(_publish_sync, ctx.event_type, payload)
+        outbox.enqueue(ctx.db, ctx.event_type, payload)
 
 
 _pipeline = Pipeline(

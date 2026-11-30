@@ -23,7 +23,7 @@ from app.events.pipeline import (
     Pipeline,
     RetryPolicy,
 )
-from app.events.publisher import publish_reliably
+from app.events import outbox
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
@@ -140,7 +140,13 @@ class WebSocketHandler(EventHandler):
         if client_id:
             ws_payload["client_id"] = client_id
 
-        await manager.broadcast_to_project(ctx.task.project_id, ws_payload)
+        project_id = ctx.task.project_id
+
+        async def push() -> None:
+            await manager.broadcast_to_project(project_id, ws_payload)
+
+        # clients refetch on this signal: send it once the change is committed
+        await outbox.after_commit(ctx.db, push)
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -168,12 +174,6 @@ class StakeholderHandler(EventHandler):
 # ═════════════════════════════════════════════════════════════════════
 # Handler 5: RabbitMQ publish (with retry for transient failures)
 # ═════════════════════════════════════════════════════════════════════
-
-
-def _publish_sync(routing_key: str, payload: dict):
-    """Runs after the response (BackgroundTasks): confirmed publish with retries,
-    kept in the outbox if RabbitMQ still refuses (app.events.publisher)."""
-    publish_reliably(routing_key, payload)
 
 
 # These events also send an in-app notification directly (emit_direct_notification),
@@ -231,7 +231,8 @@ class RabbitMQHandler(EventHandler):
                 else:
                     group_sent = True
 
-            ctx.background_tasks.add_task(_publish_sync, ctx.event_type, payload)
+            # in the transaction of the change; published after the commit
+            outbox.enqueue(ctx.db, ctx.event_type, payload)
 
 
 # ═════════════════════════════════════════════════════════════════════

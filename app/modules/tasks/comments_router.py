@@ -42,7 +42,6 @@ async def add_comment(
     )
     await db.flush()
     await db.refresh(comment)
-    await db.commit()
 
     await task_events.emit(
         db,
@@ -56,6 +55,8 @@ async def add_comment(
             "message": f"{task.title[:60]}: {comment.content[:100]}",
         },
     )
+    # the events (outbox) commit together with the change
+    await db.commit()
     return comment
 
 

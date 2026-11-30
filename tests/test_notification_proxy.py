@@ -74,16 +74,15 @@ async def test_mark_read_service_error_is_503():
 
 
 @pytest.mark.asyncio
-async def test_create_and_push_does_not_push_to_redis_itself():
+async def test_create_and_push_does_not_push_to_redis_itself(outbox_events):
     """The worker pushes after saving; pushing here as well delivered everything twice."""
-    with (
-        patch.object(notif_svc, "_publish_notification_sync") as publish,
-        patch.object(notif_svc, "push_via_redis", new_callable=AsyncMock) as redis_push,
-    ):
+    with patch.object(
+        notif_svc, "push_via_redis", new_callable=AsyncMock
+    ) as redis_push:
         payload = await notif_svc.create_and_push(
             None, user_id=uuid.uuid4(), title_key="k", event_type="project.member_added"
         )
-    publish.assert_called_once()
+    assert outbox_events == [("notification.direct", payload)]  # via the outbox
     redis_push.assert_not_awaited()
     assert payload["event"] == "project.member_added"
 
@@ -109,7 +108,7 @@ def test_list_rejects_invalid_limit():
 @pytest.mark.asyncio
 async def test_task_notifications_have_distinct_dedup_fields():
     """Two task notifications for one user in one project must not share a dedup key."""
-    with patch.object(notif_svc, "_publish_notification_sync"):
+    if True:  # events go to the outbox fixture
         a = await notif_svc.create_and_push(
             None,
             user_id=uuid.uuid4(),

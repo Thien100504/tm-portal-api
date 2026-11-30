@@ -27,6 +27,7 @@ from app.logging_config import correlation_id_var, setup_logging
 from app.models.task import Task
 from app.modules.ai import service as ai_service
 from app.workers.heartbeat import beat
+from app.events import outbox
 
 # Module-level event loop reference – assigned in main() before use
 _worker_loop: asyncio.AbstractEventLoop | None = None
@@ -247,21 +248,20 @@ Example:
             db.add(new_task)
             await db.flush()
             created_task_ids.append(str(new_task.id))
+            # task.created in the same transaction as the subtask (outbox)
+            outbox.enqueue(
+                db,
+                "task.created",
+                {
+                    "task_id": str(new_task.id),
+                    "project_id": project_id,
+                    "actor_id": actor_id,
+                    "source": "ai_breakdown",
+                },
+            )
         await db.commit()
-
-    # Publish task.created events so automation rules + audit pipeline fire
-    from app.events.publisher import publish_reliably
-
-    for new_id in created_task_ids:
-        publish_reliably(
-            "task.created",
-            {
-                "task_id": new_id,
-                "project_id": project_id,
-                "actor_id": actor_id,
-                "source": "ai_breakdown",
-            },
-        )
+    # this loop only runs while a message is handled: publish now, not later
+    await outbox.kick()
 
     metric_id = await _record_metric(
         feature="breakdown",

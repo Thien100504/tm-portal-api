@@ -78,14 +78,12 @@ def _parent(**kw):
 
 
 @pytest.fixture
-def jobs():
-    publish = MagicMock(return_value=True)
+def jobs(outbox_events):
     with (
-        patch("app.events.publisher.publish_reliably", publish),
         patch.object(w, "_record_metric", AsyncMock(return_value="metric-1")) as metric,
         patch.object(w, "notify_clients", AsyncMock()) as notify,
     ):
-        yield SimpleNamespace(publish=publish, metric=metric, notify=notify)
+        yield SimpleNamespace(events=outbox_events, metric=metric, notify=notify)
 
 
 def test_importing_the_worker_needs_no_ai_key():
@@ -114,7 +112,8 @@ async def test_breakdown_creates_subtasks_under_the_parent(jobs):
     assert len(created) == w.MAX_AI_SUBTASKS  # capped
     assert all(t.sprint_id == parent.sprint_id and t.status == "todo" for t in created)
     assert [t.position for t in created][:2] == [5, 6]  # after the column's last task
-    assert jobs.publish.call_count == w.MAX_AI_SUBTASKS
+    # one task.created per subtask, queued in the transaction that creates them
+    assert [k for k, _ in jobs.events] == ["task.created"] * w.MAX_AI_SUBTASKS
     out = jobs.metric.await_args.kwargs
     assert (
         out["feature"] == "breakdown"
@@ -148,7 +147,7 @@ async def test_breakdown_stops_when_the_parent_is_gone(jobs):
         patch.object(w, "AsyncSessionLocal", return_value=session),
     ):
         await w._do_ai_breakdown(str(uuid.uuid4()), "x", "", str(uuid.uuid4()), None)
-    assert not session.added and not jobs.publish.called and not jobs.notify.called
+    assert not session.added and not jobs.events and not jobs.notify.called
 
 
 @pytest.mark.asyncio

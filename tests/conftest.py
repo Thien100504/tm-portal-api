@@ -102,11 +102,35 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
 
 @pytest.fixture(autouse=True)
-def _no_publish_backoff(monkeypatch):
-    """publish_reliably waits between attempts; tests need not."""
+def _no_shared_publisher(monkeypatch):
     import app.events.publisher as publisher
 
-    monkeypatch.setattr(publisher, "_sleep", lambda _s: None)
     # the process-wide RabbitMQ connection and outbox client must not leak between tests
     monkeypatch.setattr(publisher, "_shared", None)
     monkeypatch.setattr(publisher, "_sync_redis", None)
+
+
+@pytest.fixture(autouse=True)
+def outbox_events(monkeypatch):
+    """The events the code queued in this test, as (routing_key, payload).
+
+    Most tests run on mocked sessions, which have no transaction to commit: the
+    outbox records events instead of adding rows, after-commit actions run at
+    once and nothing is dispatched. tests/test_outbox.py uses the real ones.
+    """
+    from unittest.mock import AsyncMock
+
+    from app.events import outbox
+
+    events: list[tuple[str, dict]] = []
+
+    async def immediate(_db, fn):
+        await fn()
+
+    monkeypatch.setattr(
+        outbox, "enqueue", lambda _db, key, payload: events.append((key, payload))
+    )
+    monkeypatch.setattr(outbox, "after_commit", immediate)
+    monkeypatch.setattr(outbox, "kick", AsyncMock())
+    monkeypatch.setattr(outbox, "dispatch", AsyncMock(return_value=0))
+    return events

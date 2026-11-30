@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.events.publisher import publish_reliably
+from app.events import outbox
 from app.models.automation import AutomationRule
 from app.models.task import Task
 
@@ -236,8 +236,6 @@ class _AIAction(ActionHandler):
     routing_key: str = ""
 
     async def execute(self, db, rule, task, value):
-        from starlette.concurrency import run_in_threadpool
-
         payload = {
             "task_id": str(task.id),
             "title": task.title,
@@ -245,14 +243,10 @@ class _AIAction(ActionHandler):
             "project_id": str(task.project_id),
             "actor_id": str(rule.created_by) if rule.created_by else None,
         }
-        # confirmed publish off the event loop; kept in the outbox if refused
-        sent = await run_in_threadpool(publish_reliably, self.routing_key, payload)
+        # in the rule's transaction; published after the commit
+        outbox.enqueue(db, self.routing_key, payload)
         logger.info(
-            "%s %s for task %s via rule '%s'",
-            "Published" if sent else "Queued in outbox",
-            self.routing_key,
-            task.id,
-            rule.name,
+            "Queued %s for task %s via rule '%s'", self.routing_key, task.id, rule.name
         )
         return True
 
