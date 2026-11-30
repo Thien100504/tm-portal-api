@@ -20,7 +20,7 @@ class TaskBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     description: str | None = None
     type: TaskType = "task"
-    priority: str = Field(default="medium")
+    priority: str = Field(default="medium", pattern="^(low|medium|high)$")
     deadline: datetime | None = None
     estimated_hours: float | None = Field(None, ge=0)
     story_points: int | None = Field(None, ge=0)
@@ -74,7 +74,7 @@ class TaskUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=255)
     description: str | None = None
     type: TaskType | None = None
-    priority: str | None = None
+    priority: str | None = Field(None, pattern="^(low|medium|high)$")
     deadline: datetime | None = None
     estimated_hours: float | None = Field(None, ge=0)
     story_points: int | None = Field(None, ge=0)
