@@ -295,10 +295,26 @@ class Pipeline:
             ],
             "timestamp": datetime.now(UTC).isoformat(),
         }
-        ctx.background_tasks.add_task(_persist_execution, record)
+        _spawn(_persist_execution(record))
 
 
 # ── Persistence ──────────────────────────────────────────────────────────────
+
+# Audit records are written by tasks of their own on the event loop, not by the
+# request's BackgroundTasks: FastAPI runs background tasks before it closes the
+# request's dependencies, so a background task that opens a database session
+# waits for a second pool connection while the request still holds its first.
+# With a small pool (DB_POOL_SIZE=3, overflow 2) five concurrent writes were
+# enough for every request to wait on another one until the 30 s pool timeout.
+_running: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    """Run coro on the loop, detached from the request; keep a reference so the
+    task is not garbage-collected before it finishes."""
+    task = asyncio.get_running_loop().create_task(coro)
+    _running.add(task)
+    task.add_done_callback(_running.discard)
 
 
 async def _persist_execution(record: dict) -> None:
