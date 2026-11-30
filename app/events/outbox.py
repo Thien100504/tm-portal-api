@@ -17,10 +17,12 @@ data is visible (WebSocket invalidations) wait for the commit.
 import asyncio
 import json
 import logging
+import time
+from datetime import UTC, datetime, timedelta
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import event, select
+from sqlalchemy import event, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logging_config import correlation_id_var
@@ -29,9 +31,19 @@ from app.models.outbox import OutboxEvent
 logger = logging.getLogger(__name__)
 
 BATCH = 200
-MAX_ATTEMPTS = (
-    20  # then the event is dropped (logged): a poison message must not stay forever
-)
+# An event no queue is bound for (ai-worker stopped...) is tried again after
+# 30 s, 1 min, 2 min... up to 1 h, and dropped (logged) after MAX_ATTEMPTS, about
+# 13 hours: a poison message must not stay forever. A broker failure (down,
+# refused connection, nack) is not the event's fault: it never counts, and the
+# event waits as long as it takes.
+MAX_ATTEMPTS = 20
+BACKOFF_FIRST = 30  # seconds
+BACKOFF_MAX = 3600
+# After a broker failure, kicks from requests stop trying for a while: every
+# user action would otherwise wait for a failing connection while holding a
+# database connection. automation-worker's scans still try (dispatch).
+BROKER_COOLDOWN = 15  # seconds
+_broker_down_until = 0.0
 _HOOKS = "after_commit_hooks"
 _LISTENING = "after_commit_listening"
 _tasks: set[asyncio.Task] = set()
@@ -106,6 +118,8 @@ async def kick() -> None:
     """Publish what is waiting; one dispatch at a time per process (a kick that
     arrives meanwhile makes it run once more)."""
     global _running, _again
+    if time.monotonic() < _broker_down_until:
+        return  # RabbitMQ failed a moment ago: automation-worker will retry
     if _running:
         _again = True
         return
@@ -125,18 +139,26 @@ async def dispatch(limit: int = BATCH) -> int:
 
     Rows are locked with SKIP LOCKED, so the API processes and automation-worker
     never publish the same row twice at the same time. An event no queue is
-    bound for is skipped and tried again later; when the broker itself fails,
-    the batch stops and waits for the next dispatch.
+    bound for is skipped and tried again after a growing delay; when the broker
+    itself fails, nothing is counted against the event and the batch stops.
     """
     from app.database import AsyncSessionLocal
     from app.events.publisher import publish_once
 
+    global _broker_down_until
     sent = 0
+    now = datetime.now(UTC)
     async with AsyncSessionLocal() as db:
         rows = (
             (
                 await db.execute(
                     select(OutboxEvent)
+                    .where(
+                        or_(
+                            OutboxEvent.next_attempt_at.is_(None),
+                            OutboxEvent.next_attempt_at <= now,
+                        )
+                    )
                     .order_by(OutboxEvent.id)
                     .limit(limit)
                     .with_for_update(skip_locked=True)
@@ -151,19 +173,24 @@ async def dispatch(limit: int = BATCH) -> int:
                 await db.delete(row)
                 sent += 1
                 continue
-            row.attempts += 1
             row.last_error = error[:500]
+            if not error.startswith("unroutable"):
+                # the broker failed, not the event: count nothing, stop here
+                _broker_down_until = time.monotonic() + BROKER_COOLDOWN
+                break
+            row.attempts += 1
             if row.attempts >= MAX_ATTEMPTS:
                 logger.error(
-                    "Event %s #%s dropped after %d attempts: %s",
+                    "Event %s #%s dropped: no queue took it in %d attempts (%s)",
                     row.routing_key,
                     row.id,
                     row.attempts,
                     error,
                 )
                 await db.delete(row)
-            if not error.startswith("unroutable"):
-                break  # RabbitMQ is failing: the rest waits for the next dispatch
+            else:
+                delay = min(BACKOFF_FIRST * 2 ** (row.attempts - 1), BACKOFF_MAX)
+                row.next_attempt_at = now + timedelta(seconds=delay)
         await db.commit()
     if sent:
         logger.info("Outbox: %d event(s) published", sent)
