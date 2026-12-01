@@ -196,33 +196,86 @@ class AddCommentAction(ActionHandler):
 
 
 class SendCustomNotificationAction(ActionHandler):
+    """Notify the people the rule names: the assignee, the task's creator
+    and/or the project's managers (each person once)."""
+
     name = "send_custom_notification"
 
     async def execute(self, db, rule, task, value):
-        if not value or not task.assignee_id:
-            return False
-        try:
-            from app.modules.notifications import service as notif_svc
+        from app.modules.automation.schemas import DEFAULT_RECIPIENTS
 
-            await notif_svc.create_and_push(
-                db,
-                user_id=task.assignee_id,
-                title_key="notification.automation.custom",
-                title_params={"rule": rule.name},
-                message_key="notification.automation.custom_message",
-                message_params={"message": str(value)},
-                type="automation",
-                entity_type="task",
-                entity_id=task.id,
-                project_id=task.project_id,
-            )
-            logger.info(
-                "Sent custom notification for task %s via rule '%s'", task.id, rule.name
-            )
-            return True
-        except Exception:
-            logger.exception("Failed send_custom_notification for task %s", task.id)
+        if not value:
             return False
+        roles = rule.actions.get("recipients") or DEFAULT_RECIPIENTS
+        recipients: list[uuid.UUID] = []
+        if "assignee" in roles and task.assignee_id:
+            recipients.append(task.assignee_id)
+        if "creator" in roles and task.created_by:
+            recipients.append(task.created_by)
+        if "managers" in roles:
+            recipients.extend(await _project_managers(db, task.project_id))
+        recipients = list(dict.fromkeys(recipients))  # once each, in order
+        if not recipients:
+            return False
+
+        from app.modules.notifications import service as notif_svc
+
+        sent = 0
+        for user_id in recipients:
+            try:
+                await notif_svc.create_and_push(
+                    db,
+                    user_id=user_id,
+                    title_key="notification.automation.custom",
+                    title_params={"rule": rule.name},
+                    message_key="notification.automation.custom_message",
+                    message_params={"message": str(value)},
+                    type="automation",
+                    entity_type="task",
+                    entity_id=task.id,
+                    project_id=task.project_id,
+                )
+                sent += 1
+            except Exception:
+                logger.exception(
+                    "Failed send_custom_notification for task %s to %s",
+                    task.id,
+                    user_id,
+                )
+        logger.info(
+            "Rule '%s' notified %d of %d people about task %s",
+            rule.name,
+            sent,
+            len(recipients),
+            task.id,
+        )
+        return sent > 0
+
+
+async def _project_managers(db, project_id) -> list[uuid.UUID]:
+    """The project's owner and its members with the Project Manager role."""
+    from sqlalchemy import select
+
+    from app.models.project import Project, ProjectMember
+    from app.models.rbac import Role
+
+    owner = await db.scalar(select(Project.owner_id).where(Project.id == project_id))
+    members = (
+        (
+            await db.execute(
+                select(ProjectMember.user_id)
+                .join(Role, ProjectMember.role_id == Role.id)
+                .where(
+                    ProjectMember.project_id == project_id,
+                    ProjectMember.is_deleted.is_(False),
+                    Role.name == "Project Manager",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [uid for uid in [owner, *members] if uid]
 
 
 # ═════════════════════════════════════════════════════════════════════
