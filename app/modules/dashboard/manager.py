@@ -61,7 +61,7 @@ class DashboardManager:
             await db.scalar(
                 build_task_count_query(
                     Task.status == "done",
-                    Task.updated_at >= week_ago,
+                    func.coalesce(Task.completed_at, Task.updated_at) >= week_ago,
                 )
             )
             or 0
@@ -419,7 +419,7 @@ class DashboardManager:
             await db.scalar(
                 select(func.count(Task.id)).where(
                     Task.status == "done",
-                    Task.updated_at >= week_ago,
+                    func.coalesce(Task.completed_at, Task.updated_at) >= week_ago,
                     Task.is_deleted.is_(False),
                 )
             )

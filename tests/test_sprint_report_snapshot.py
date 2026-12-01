@@ -70,6 +70,7 @@ async def test_completed_sprint_without_snapshot_uses_current_tasks():
     task = SimpleNamespace(
         estimated_hours=None,
         status="done",
+        completed_at=None,
         updated_at=datetime(2026, 11, 3, tzinfo=UTC),
     )
     result = MagicMock()
@@ -79,6 +80,34 @@ async def test_completed_sprint_without_snapshot_uses_current_tasks():
     stats = await sprint_manager.get_stats(db, _completed(None))
     assert stats["total_tasks"] == 1
     db.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_open_sprint_burns_down_when_the_task_was_done_not_last_edited():
+    # finished on day 1, its title fixed on day 3: the work was done on day 1
+    task = SimpleNamespace(
+        estimated_hours=2,
+        status="done",
+        completed_at=datetime(2026, 11, 3, 10, tzinfo=UTC),
+        updated_at=datetime(2026, 11, 5, 9, tzinfo=UTC),
+    )
+    legacy = SimpleNamespace(  # done before completed_at existed
+        estimated_hours=1,
+        status="done",
+        completed_at=None,
+        updated_at=datetime(2026, 11, 4, 8, tzinfo=UTC),
+    )
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [task, legacy]
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=result)
+    sprint = _completed(None)
+    sprint.status = "active"
+    scope = await sprint_manager._scope(db, sprint)
+    assert [item["done_at"] for item in scope] == [
+        datetime(2026, 11, 3, 10, tzinfo=UTC),
+        datetime(2026, 11, 4, 8, tzinfo=UTC),
+    ]
 
 
 @pytest.mark.asyncio

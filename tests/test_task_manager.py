@@ -1,7 +1,7 @@
 """Unit tests for TaskManager — all DB calls mocked with AsyncMock."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -144,6 +144,22 @@ async def test_create_task_basic():
     await task_manager.create_task(db, obj_in, creator_id)
     db.add.assert_called_once()
     db.flush.assert_called_once()
+    assert db.add.call_args.args[0].completed_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_task_created_in_the_done_column_is_finished_at_once():
+    db = AsyncMock()
+    obj_in = TaskCreate(title="Already done", project_id=uuid.uuid4(), status="done")
+    mock_result = MagicMock()
+    mock_result.scalar.return_value = 0
+    db.execute.return_value = mock_result
+    db.get.return_value = MagicMock(workspace_id=uuid.uuid4(), parent_task_id=None)
+    db.add = MagicMock()
+    db.flush = AsyncMock()
+
+    await task_manager.create_task(db, obj_in, uuid.uuid4())
+    assert db.add.call_args.args[0].completed_at is not None
 
 
 @pytest.mark.asyncio
@@ -272,6 +288,41 @@ async def test_update_status_to_done_no_subtasks():
 
     await task_manager.update_status(db, task, "done")
     assert task.status == "done"
+
+
+@pytest.mark.asyncio
+async def test_moving_to_done_records_when_the_task_was_finished():
+    db = AsyncMock()
+    task = _make_task(status="review")
+    task.completed_at = None
+    _mock_execute_scalars(db, all_items=[])
+
+    before = datetime.now(UTC)
+    await task_manager.update_status(db, task, "done")
+    assert before <= task.completed_at <= datetime.now(UTC)
+
+
+@pytest.mark.asyncio
+async def test_reopening_a_done_task_clears_when_it_was_finished():
+    db = AsyncMock()
+    task = _make_task(status="done")
+    task.completed_at = datetime(2026, 11, 20, tzinfo=UTC)
+    _mock_execute_scalars(db, all_items=[])
+
+    await task_manager.update_status(db, task, "in_progress", override=True)
+    assert task.completed_at is None
+
+
+@pytest.mark.asyncio
+async def test_done_again_keeps_the_first_finish_time():
+    db = AsyncMock()
+    task = _make_task(status="done")
+    finished = datetime(2026, 11, 20, tzinfo=UTC)
+    task.completed_at = finished
+    _mock_execute_scalars(db, all_items=[])
+
+    await task_manager.update_status(db, task, "done")
+    assert task.completed_at == finished
 
 
 @pytest.mark.asyncio

@@ -124,6 +124,10 @@ class Task(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
     deadline: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # when the task last moved to done; cleared when it is reopened
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     estimated_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     actual_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     story_points: Mapped[int | None] = mapped_column(Integer, nullable=True)

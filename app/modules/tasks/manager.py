@@ -11,7 +11,7 @@ from sqlalchemy.orm import noload, selectinload
 
 logger = logging.getLogger(__name__)
 
-from datetime import UTC
+from datetime import UTC, datetime
 
 from app.core.base_manager import BaseManager
 from app.models.project import ProjectMember
@@ -238,6 +238,8 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
             workspace_id=workspace_id,
             created_by=creator_id,
             position=max_pos + 1,
+            # the board can create a task straight in the Done column
+            completed_at=datetime.now(UTC) if obj_in.status == "done" else None,
         )
 
         # Check subtask deadline against parent
@@ -491,6 +493,12 @@ class TaskManager(BaseManager[Task, TaskCreate, TaskUpdate]):
                 elif new_status == "review" and sub.status in ["todo", "in_progress"]:
                     sub.status = "review"
 
+        # every status change goes through here (people, rules, the AI), so
+        # this is the one place that records when a task was finished
+        if new_status == "done" and task.status != "done":
+            task.completed_at = datetime.now(UTC)
+        elif new_status != "done":
+            task.completed_at = None
         task.status = new_status
         return task
 
