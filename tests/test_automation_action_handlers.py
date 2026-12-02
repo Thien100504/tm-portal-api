@@ -21,6 +21,7 @@ def _task(**kw):
         priority="medium",
         status="todo",
         deadline=None,
+        created_by=None,
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -118,20 +119,37 @@ async def test_add_comment_as_the_rule_author():
     assert await a.AddCommentAction().execute(db, RULE, _task(), "") is False
 
 
+def _notify_rule(recipients=None):
+    actions = {"type": "send_custom_notification", "value": "x"}
+    if recipients is not None:
+        actions["recipients"] = recipients
+    return SimpleNamespace(id=uuid.uuid4(), name="Quy tắc", actions=actions)
+
+
+def _db_with_managers(owner, members):
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value=owner)
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = members
+    db.execute = AsyncMock(return_value=result)
+    return db
+
+
 @pytest.mark.asyncio
 async def test_custom_notification_goes_to_the_assignee():
     push = AsyncMock()
     t = _task(assignee_id=uuid.uuid4())
+    rule = _notify_rule()  # saved before recipients existed
     with patch("app.modules.notifications.service.create_and_push", push):
         assert (
             await a.SendCustomNotificationAction().execute(
-                MagicMock(), RULE, t, "Nhớ review"
+                MagicMock(), rule, t, "Nhớ review"
             )
             is True
         )
         assert (
             await a.SendCustomNotificationAction().execute(
-                MagicMock(), RULE, _task(), "x"
+                MagicMock(), rule, _task(), "x"
             )
             is False
         )  # nobody assigned
@@ -141,9 +159,63 @@ async def test_custom_notification_goes_to_the_assignee():
         AsyncMock(side_effect=RuntimeError("down")),
     ):
         assert (
-            await a.SendCustomNotificationAction().execute(MagicMock(), RULE, t, "x")
+            await a.SendCustomNotificationAction().execute(MagicMock(), rule, t, "x")
             is False
         )
+
+
+@pytest.mark.asyncio
+async def test_overdue_rule_can_notify_the_project_managers_once_each():
+    owner, pm, assignee = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    # the owner is also a PM member: notified once
+    db = _db_with_managers(owner, [pm, owner])
+    t = _task(assignee_id=assignee)
+    push = AsyncMock()
+    with patch("app.modules.notifications.service.create_and_push", push):
+        assert await a.SendCustomNotificationAction().execute(
+            db, _notify_rule(["assignee", "managers"]), t, "Task quá hạn"
+        )
+    assert [c.kwargs["user_id"] for c in push.await_args_list] == [assignee, owner, pm]
+
+
+@pytest.mark.asyncio
+async def test_an_unassigned_task_still_reaches_its_creator():
+    creator = uuid.uuid4()
+    push = AsyncMock()
+    with patch("app.modules.notifications.service.create_and_push", push):
+        assert await a.SendCustomNotificationAction().execute(
+            MagicMock(),
+            _notify_rule(["assignee", "creator"]),
+            _task(created_by=creator),
+            "x",
+        )
+    assert push.await_args.kwargs["user_id"] == creator
+
+
+@pytest.mark.asyncio
+async def test_one_failed_recipient_does_not_stop_the_others():
+    owner, pm = uuid.uuid4(), uuid.uuid4()
+    push = AsyncMock(side_effect=[RuntimeError("down"), None])
+    with patch("app.modules.notifications.service.create_and_push", push):
+        assert await a.SendCustomNotificationAction().execute(
+            _db_with_managers(owner, [pm]), _notify_rule(["managers"]), _task(), "x"
+        )
+    assert push.await_count == 2
+
+
+@pytest.mark.parametrize("recipients", [[], ["boss"], "managers", ["assignee", None]])
+def test_invalid_recipients_are_refused_when_the_rule_is_saved(recipients):
+    from fastapi import HTTPException
+
+    from app.modules.automation.schemas import validate_action
+
+    with pytest.raises(HTTPException):
+        validate_action(
+            {"type": "send_custom_notification", "value": "x", "recipients": recipients}
+        )
+    validate_action(
+        {"type": "send_custom_notification", "value": "x", "recipients": ["managers"]}
+    )
 
 
 @pytest.mark.asyncio

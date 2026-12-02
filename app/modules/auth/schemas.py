@@ -117,6 +117,17 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UserSearchResult(BaseModel):
+    """What anyone may see of a teammate: no role, status or Telegram id."""
+
+    id: UUID
+    email: EmailStr
+    full_name: str
+    avatar_url: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MeResponse(UserResponse):
     """The signed-in user's own profile, with how they can sign in."""
 

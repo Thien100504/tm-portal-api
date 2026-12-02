@@ -16,6 +16,12 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+def _done_at(task) -> datetime | None:
+    """When a done task was finished; tasks done before completed_at existed
+    fall back to their last update."""
+    return task.completed_at or task.updated_at
+
+
 class SprintManager(BaseManager[Sprint, SprintCreate, SprintUpdate]):
     async def get_sprints_by_project(
         self, db: AsyncSession, project_id: uuid.UUID
@@ -107,8 +113,8 @@ class SprintManager(BaseManager[Sprint, SprintCreate, SprintUpdate]):
                     "id": str(t.id),
                     "hours": t.estimated_hours or 1.0,
                     "done": t.status == "done",
-                    "done_at": _as_utc(t.updated_at).isoformat()
-                    if t.status == "done" and t.updated_at
+                    "done_at": _as_utc(_done_at(t)).isoformat()
+                    if t.status == "done" and _done_at(t)
                     else None,
                 }
                 for t in tasks
@@ -213,7 +219,7 @@ class SprintManager(BaseManager[Sprint, SprintCreate, SprintUpdate]):
         The tasks a sprint's report is about, as {hours, done, done_at}.
         A completed sprint uses the snapshot taken when it was completed; an
         open sprint (or one completed before snapshots existed) uses its
-        current tasks, with updated_at as a proxy for when a task was done.
+        current tasks and when each was done.
         """
         snapshot = sprint.completion_snapshot
         if sprint.status == "completed" and isinstance(snapshot, dict):
@@ -237,8 +243,8 @@ class SprintManager(BaseManager[Sprint, SprintCreate, SprintUpdate]):
             {
                 "hours": t.estimated_hours or 1.0,
                 "done": t.status == "done",
-                "done_at": _as_utc(t.updated_at)
-                if t.status == "done" and t.updated_at is not None
+                "done_at": _as_utc(_done_at(t))
+                if t.status == "done" and _done_at(t) is not None
                 else None,
             }
             for t in tasks

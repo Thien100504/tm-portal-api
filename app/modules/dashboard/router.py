@@ -1,8 +1,9 @@
 """
 Dashboard Router
 
-Two endpoints:
+Endpoints:
   GET /api/v1/dashboard/stats        → personal stats (every user)
+  GET /api/v1/dashboard/on-time      → on-time report per member
   GET /api/v1/dashboard/admin-stats  → system-wide stats (admin only)
 
 Design:
@@ -14,6 +15,7 @@ Design:
 """
 
 import uuid
+from datetime import date
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +24,8 @@ from app.database import get_db
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.dashboard.manager import dashboard_manager
-from app.modules.dashboard.schemas import AdminStats, PersonalStats
+from app.modules.dashboard.on_time import get_on_time_report
+from app.modules.dashboard.schemas import AdminStats, OnTimeReport, PersonalStats
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -50,6 +53,34 @@ async def get_personal_stats(
       - blocked_tasks: tasks blocked by an unfinished dependency
     """
     return await dashboard_manager.get_personal_stats(db, current_user, workspace_id)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# GET /api/v1/dashboard/on-time — who finishes on time
+# ─────────────────────────────────────────────────────────────────────
+
+
+@router.get("/on-time", response_model=OnTimeReport)
+async def get_on_time(
+    workspace_id: uuid.UUID | None = Query(None, description="Filter by workspace"),
+    project_id: uuid.UUID | None = Query(None, description="Only this project"),
+    date_from: date | None = Query(
+        None, description="First day (default: 30 days ago)"
+    ),
+    date_to: date | None = Query(None, description="Last day (default: today)"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Tasks finished in the period per member: on time, late (and by how many
+    days on average), without a deadline, plus what is overdue now.
+
+    A Project Manager gets every member of the projects they manage
+    (scope = team); anyone else gets their own row (scope = me).
+    """
+    return await get_on_time_report(
+        db, current_user, workspace_id, project_id, date_from, date_to
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────

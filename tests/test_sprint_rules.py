@@ -62,6 +62,7 @@ def _task(status, sprint_id, hours=None, updated_at=None):
         status=status,
         sprint_id=sprint_id,
         estimated_hours=hours,
+        completed_at=None,
         updated_at=updated_at,
     )
 

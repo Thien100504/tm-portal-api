@@ -41,6 +41,10 @@ MAX_ACTIVE_RULES = 10
 TASK_STATUSES = {"todo", "in_progress", "review", "done"}
 TASK_PRIORITIES = {"low", "medium", "high"}
 MAX_TEXT_VALUE = 2000
+# who a send_custom_notification rule notifies; a rule saved without the
+# list notifies the assignee, as rules always did
+NOTIFY_RECIPIENTS = ("assignee", "creator", "managers")
+DEFAULT_RECIPIENTS = ["assignee"]
 
 
 def validate_action(actions: dict[str, Any]) -> None:
@@ -78,6 +82,14 @@ def validate_action(actions: dict[str, Any]) -> None:
             or len(value) > MAX_TEXT_VALUE
         ):
             bad()
+    if kind == "send_custom_notification" and "recipients" in actions:
+        recipients = actions["recipients"]
+        if (
+            not isinstance(recipients, list)
+            or not recipients
+            or any(r not in NOTIFY_RECIPIENTS for r in recipients)
+        ):
+            bad()
 
 
 class AutomationRuleCreate(BaseModel):
@@ -92,7 +104,7 @@ class AutomationRuleCreate(BaseModel):
     )
     actions: dict[str, Any] = Field(
         ...,
-        description='{"type": "set_status|set_priority|assign_to_sprint|remove_from_sprint|add_comment|reassign|ai_generate_subtasks|ai_auto_estimate|set_deadline|send_custom_notification", "value": "..."}',
+        description='{"type": "set_status|set_priority|assign_to_sprint|remove_from_sprint|add_comment|reassign|ai_generate_subtasks|ai_auto_estimate|set_deadline|send_custom_notification", "value": "..."}; send_custom_notification also takes "recipients": ["assignee", "creator", "managers"] (default ["assignee"])',
     )
     is_active: bool = True
 

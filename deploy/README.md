@@ -9,6 +9,20 @@ Files in this folder live in `/opt/taskmanager` on the server, next to its `.env
 | `restore.sh <dump>` | Replaces a database with a dump: `taskmanager_notify-*` files go into worker.notify's, the others into portal-api's (backs up the current data first) |
 | `rollback.sh <vX.Y.Z\|latest> [--dry-run]` | Moves portal-api + portal-ui to another release, downgrading the database first when that release is older |
 
+## Upgrading to the release with WEB_BIND (fix/review-high)
+
+The web container now publishes `WEB_PORT` on **127.0.0.1 only** (`WEB_BIND`,
+default `127.0.0.1`), so only a reverse proxy running on this host reaches it.
+Before `update.sh`, check `deploy/.env`:
+
+- the proxy (Caddy) runs on the host, e.g. `systemctl status caddy`: nothing to do;
+- it runs in a container or on another machine: add `WEB_BIND=0.0.0.0`, or the
+  site stops answering. With `0.0.0.0` the port must stay closed to the
+  internet (firewall), or a forged `X-Forwarded-For` gets past the sign-in rate
+  limit again;
+- set `PUBLIC_APP_URL` (e.g. `https://tm.example.com`): worker.notify builds
+  the "View details" links of emails and Telegram messages from it.
+
 ## Cron (root)
 
 ```
