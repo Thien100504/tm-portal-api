@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.text_search import contains_text
 from app.models.ai import AIChatMessage, AIChatSession, chat_message_order
 from app.models.project import Project
 from app.models.sprint import Sprint
@@ -317,7 +318,7 @@ async def dispatch_workspace_tool(
             .where(Task.project_id.in_(list(names)), Task.is_deleted.is_(False))
         )
         if args.get("search"):
-            query = query.where(Task.title.ilike(f"%{args['search']}%"))
+            query = query.where(contains_text(Task.title, str(args["search"])))
         if args.get("status") in TASK_STATUSES:
             query = query.where(Task.status == args["status"])
         if args.get("overdue_only"):
