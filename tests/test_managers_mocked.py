@@ -79,8 +79,12 @@ async def test_user_manager_search_users():
     users = [_make_user(), _make_user()]
     _exec_scalars(db, all_items=users)
 
-    result = await user_manager.search_users(db, "test")
+    result = await user_manager.search_users(db, "test", uuid.uuid4())
     assert len(result) == 2
+    # only people who share a team workspace with the caller, active ones
+    sql = str(db.execute.await_args.args[0])
+    assert "workspace_members" in sql and "workspaces.type" in sql
+    assert "users.is_active" in sql
 
 
 @pytest.mark.asyncio

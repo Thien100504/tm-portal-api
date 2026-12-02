@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -95,14 +96,41 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
 
         return db_user
 
-    async def search_users(self, db: AsyncSession, query: str) -> list[User]:
-        """Search users by email or full_name"""
+    async def search_users(
+        self, db: AsyncSession, query: str, viewer_id: uuid.UUID
+    ) -> list[User]:
+        """Active users matching the email or name who share a team workspace
+        with the viewer (as its owner or an active member)."""
+        from app.models.workspace import Workspace, WorkspaceMember
+
+        mine = (
+            select(Workspace.id)
+            .where(Workspace.type == "team")
+            .where(
+                (Workspace.owner_id == viewer_id)
+                | Workspace.id.in_(
+                    select(WorkspaceMember.workspace_id).where(
+                        WorkspaceMember.user_id == viewer_id,
+                        WorkspaceMember.is_deleted.is_(False),
+                    )
+                )
+            )
+        )
+        teammates = select(WorkspaceMember.user_id).where(
+            WorkspaceMember.workspace_id.in_(mine),
+            WorkspaceMember.is_deleted.is_(False),
+        )
+        owners = select(Workspace.owner_id).where(Workspace.id.in_(mine))
+        like = f"%{escape_like(query)}%"
         stmt = (
             select(self.model)
             .where(
-                (self.model.email.ilike(f"%{escape_like(query)}%", escape="\\"))
-                | (self.model.full_name.ilike(f"%{escape_like(query)}%", escape="\\"))
+                self.model.is_active.is_(True),
+                self.model.id.in_(teammates) | self.model.id.in_(owners),
+                self.model.email.ilike(like, escape="\\")
+                | self.model.full_name.ilike(like, escape="\\"),
             )
+            .order_by(self.model.full_name)
             .limit(20)
         )
         result = await db.execute(stmt)

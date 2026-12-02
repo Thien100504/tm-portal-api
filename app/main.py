@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -87,8 +88,15 @@ app = FastAPI(
 # ── Exception Handlers ───────────────────────────────────────────────
 @app.exception_handler(RequestValidationError)
 async def validation_handler(request: Request, exc: RequestValidationError):
+    # a field_validator that raises ValueError leaves the exception object in
+    # each error's ctx; json.dumps cannot write it, which turned a weak
+    # password into a 500
     return JSONResponse(
-        status_code=422, content={"detail": "validation.error", "errors": exc.errors()}
+        status_code=422,
+        content={
+            "detail": "validation.error",
+            "errors": jsonable_encoder(exc.errors()),
+        },
     )
 
 

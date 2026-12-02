@@ -263,7 +263,7 @@ async def test_workspace_owner_counts_as_member():
 async def test_team_project_only_accepts_workspace_members():
     project = _project()
     db = MagicMock()
-    db.get = AsyncMock(return_value=SimpleNamespace(type="team"))
+    db.get = AsyncMock(return_value=SimpleNamespace(type="team", settings={}))
     with (
         patch.object(
             projects_router,
