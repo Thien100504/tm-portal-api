@@ -30,7 +30,7 @@ from app.modules.ai.service import (
     reply_language,
     run_chat,
 )
-from app.modules.ai.tools import DATA_NOTICE, _toast
+from app.modules.ai.tools import DATA_NOTICE, _invalid_reason, _toast
 from app.modules.projects.manager import project_manager
 
 logger = logging.getLogger(__name__)
@@ -207,7 +207,7 @@ async def _create_project(
             workspace_id=workspace_id,
         )
     except (ValidationError, ValueError) as e:
-        return f"Error: invalid project details ({str(e).splitlines()[0]})."
+        return f"Error: invalid project details ({_invalid_reason(e)})."
     try:
         # A SAVEPOINT, not db.rollback(): that expired the loaded projects and
         # user, and the next tool call failed ("connection error")
