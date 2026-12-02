@@ -7,6 +7,14 @@
 # up (./backup.sh pre-update) before they start.
 set -eu
 cd "$(dirname "$0")"
+
+# One run at a time: a slow pull (or backup) can outlast the 5-minute cron
+# interval, and two runs would back up and recreate containers together.
+exec 9>.update.lock
+if ! flock -n 9; then
+    echo "$(date -Is) another update is still running, skipped"
+    exit 0
+fi
 COMPOSE="docker compose -f docker-compose.prod.yml"
 PROFILES=""
 # start the AI worker as well once an AI key is configured
