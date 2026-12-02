@@ -7,6 +7,7 @@ from app.database import get_db
 from app.events.project_events import project_events
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.modules.workspaces.features import feature_on
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
@@ -267,16 +268,22 @@ async def add_member(
         raise HTTPException(status_code=404, detail="user.not_found")
 
     await project_manager.validate_role(db, member_in.role_id, project.workspace_id)
-    if project.workspace_id:
-        workspace = await db.get(Workspace, project.workspace_id)
-        if (
-            workspace
-            and workspace.type != "personal"
-            and not await project_manager.is_workspace_member(
-                db, project.workspace_id, member_in.user_id
-            )
-        ):
-            raise HTTPException(status_code=400, detail="project.user_not_in_workspace")
+    # Only a team workspace with members switched on takes members, and only
+    # people already in it: anyone else would get an email and a notification
+    # from a stranger's project.
+    workspace = (
+        await db.get(Workspace, project.workspace_id) if project.workspace_id else None
+    )
+    if (
+        workspace is None
+        or workspace.type == "personal"
+        or not feature_on(workspace, "enable_members")
+    ):
+        raise HTTPException(status_code=400, detail="project.members_disabled")
+    if not await project_manager.is_workspace_member(
+        db, project.workspace_id, member_in.user_id
+    ):
+        raise HTTPException(status_code=400, detail="project.user_not_in_workspace")
 
     result = await project_manager.add_member(
         db, project_id, member_in.user_id, member_in.project_role, member_in.role_id

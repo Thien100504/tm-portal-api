@@ -184,6 +184,8 @@ services:
       # sender address: with Gmail it must be the SMTP_USER account
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@taskmanager.local}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-TaskManager}
+      # the "View details" links in emails and Telegram messages
+      FRONTEND_URL: ${PUBLIC_APP_URL:-http://localhost:${WEB_PORT:-8080}}
       ENVIRONMENT: production
     depends_on:
       <<: *depends-infra
@@ -196,7 +198,13 @@ services:
     image: ${REGISTRY:-ghcr.io/thien100504}/tm-portal-ui:${TAG:-latest}
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-8080}:80"
+      # Only the reverse proxy on this host may reach nginx. nginx trusts
+      # X-Forwarded-For from private addresses, and a connection to a port
+      # published on every interface arrives from the Docker gateway (a
+      # private address): anyone could then fake their IP and slip past the
+      # sign-in rate limit. Set WEB_BIND=0.0.0.0 only when the proxy itself
+      # runs in another container.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:
       - api
     logging: *logging

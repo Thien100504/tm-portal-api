@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,14 +14,20 @@ from app.modules.auth.router import verify_google_credential
 router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.get("/search", response_model=list[schemas.UserResponse])
+@router.get("/search", response_model=list[schemas.UserSearchResult])
 async def search_users(
-    q: str = Query(..., min_length=1),
+    q: str = Query(..., min_length=2, max_length=100),
+    workspace_id: uuid.UUID | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Search users by email or name."""
-    return await user_manager.search_users(db, q)
+    """Search, by email or name, the people who share a team workspace with
+    the caller (its owner or members). It is not a directory of every account.
+
+    workspace_id narrows it to that one workspace (the project's, when adding
+    members: only its people can be added); a workspace the caller is not in
+    gives nobody."""
+    return await user_manager.search_users(db, q, current_user.id, workspace_id)
 
 
 @router.get("/me", response_model=schemas.MeResponse)

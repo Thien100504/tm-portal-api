@@ -48,6 +48,23 @@ jobs:
   tests:
     name: Tests
     runs-on: ubuntu-latest
+    # an empty Postgres for the tests that need a real one (tests/*_pg.py,
+    # skipped without TEST_PG_URL); they create and drop their own tables
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: taskmanager
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: tm_pg_tests
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U taskmanager"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_PG_URL: postgresql+asyncpg://taskmanager:ci@localhost:5432/tm_pg_tests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -58,7 +75,9 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
       - name: Tests and coverage
-        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=80
+        # -rs lists skipped tests: a real-Postgres test skipped here means
+        # TEST_PG_URL is not reaching it
+        run: pytest -q -rs --cov=app --cov-report=term-missing --cov-fail-under=80
 
   # The same security checks as the Monday run (.github/workflows/security.yml);
   # images are built only once they pass too
