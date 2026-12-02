@@ -7,6 +7,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy import desc, func, select
 from sqlalchemy import update as sa_update
 
+from app.core.text_search import contains_text
 from app.events.task_events import task_events
 from app.models.epic import Epic
 from app.models.task import Task
@@ -314,7 +315,7 @@ async def _list_tasks(db, args, project_id, **_):
         .where(Task.project_id == project_id)
     )
     if args.get("search"):
-        query = query.where(Task.title.ilike(f"%{args['search']}%"))
+        query = query.where(contains_text(Task.title, str(args["search"])))
     # deleted ones too, so they can be restored
     rows = (await db.execute(query.order_by(desc(Task.created_at)).limit(limit))).all()
     if not rows:
