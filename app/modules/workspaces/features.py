@@ -18,7 +18,9 @@ def require_feature(feature_key: str):
     It automatically inspects path parameters to find workspace_id, project_id, sprint_id, etc.
     """
 
-    async def feature_checker(request: Request, db: AsyncSession = Depends(get_db)):
+    async def feature_checker(
+        request: Request, db: AsyncSession = Depends(get_db, scope="function")
+    ):
         workspace_id = request.path_params.get("workspace_id")
         project_id = request.path_params.get("project_id")
         sprint_id = request.path_params.get("sprint_id")

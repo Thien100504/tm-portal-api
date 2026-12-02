@@ -18,7 +18,7 @@ router = APIRouter(prefix="/users", tags=["users"])
 async def search_users(
     q: str = Query(..., min_length=2, max_length=100),
     workspace_id: uuid.UUID | None = Query(None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Search, by email or name, the people who share a team workspace with
@@ -41,7 +41,7 @@ async def read_users_me(current_user: User = Depends(get_current_active_user)):
 @router.put("/me", response_model=schemas.MeResponse)
 async def update_users_me(
     user_in: schemas.UserUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -66,7 +66,7 @@ async def update_users_me(
 @router.post("/me/google", response_model=schemas.MeResponse)
 async def link_google(
     body: schemas.GoogleCredential,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -96,7 +96,7 @@ async def link_google(
 
 @router.delete("/me/google", response_model=schemas.MeResponse)
 async def unlink_google(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Unlink Google. Needs a password first, or the account could not sign in."""

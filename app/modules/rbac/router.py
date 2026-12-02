@@ -22,7 +22,7 @@ router = APIRouter(prefix="/roles", tags=["roles"])
 
 @router.get("/permissions", response_model=list[PermissionResponse])
 async def get_permissions(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List all available permissions."""
@@ -35,7 +35,7 @@ async def get_permissions(
 async def get_roles(
     scope: str = "project",
     workspace_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the roles available for a project/workspace. A workspace's own roles
@@ -50,7 +50,7 @@ async def get_roles(
 @router.post("", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
 async def create_role(
     role_in: RoleCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create a new role (workspaces only)."""
@@ -61,7 +61,7 @@ async def create_role(
 async def update_role(
     role_id: uuid.UUID,
     role_in: RoleUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a role."""
@@ -72,7 +72,7 @@ async def update_role(
 async def update_role_permissions(
     role_id: uuid.UUID,
     perms_in: RoleUpdatePermissions,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update the permissions of a role."""
@@ -84,7 +84,7 @@ async def update_role_permissions(
 @router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(
     role_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Soft-delete a role."""
@@ -95,7 +95,7 @@ async def delete_role(
 async def get_my_permissions(
     project_id: uuid.UUID | None = None,
     workspace_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the permission codes of the current user in a project/workspace."""

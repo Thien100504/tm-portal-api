@@ -49,7 +49,7 @@ async def _get_live_epic(db: AsyncSession, epic_id: uuid.UUID) -> Epic:
 @router.post("", response_model=EpicResponse, status_code=status.HTTP_201_CREATED)
 async def create_epic(
     epic_in: EpicCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create an epic in a project (PM/owner) or at workspace level (workspace admin)."""
@@ -70,7 +70,7 @@ async def create_epic(
 async def list_epics(
     workspace_id: uuid.UUID | None = Query(None),
     project_id: uuid.UUID | None = Query(None),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List epics by project_id or workspace_id."""
@@ -88,7 +88,7 @@ async def list_epics(
 @router.get("/{epic_id}", response_model=EpicResponse)
 async def get_epic(
     epic_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Get an epic."""
@@ -104,7 +104,7 @@ async def get_epic(
 async def update_epic(
     epic_id: uuid.UUID,
     epic_in: EpicUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update an epic."""
@@ -116,7 +116,7 @@ async def update_epic(
 @router.delete("/{epic_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_epic(
     epic_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete an epic (soft delete: tasks keep their link for history)."""

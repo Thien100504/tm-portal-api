@@ -29,6 +29,21 @@ NVIDIA_TASK_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 # The chatbot may chain tool calls (find a task, then update it) up to this many times
 MAX_TOOL_ROUNDS = 5
 
+# Han, kana and hangul. The models sometimes slip Chinese words into a
+# Vietnamese reply; neither language we answer in uses them.
+_FOREIGN_SCRIPT = re.compile("[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]")
+
+# Prompt line for jobs whose reply is shown as is
+SCRIPT_RULE = (
+    "Write only in that language, in its normal alphabet: never use Chinese, "
+    "Japanese or Korean characters, not even a single word."
+)
+
+
+def has_foreign_script(*texts: str | None) -> bool:
+    """True when any text holds Chinese, Japanese or Korean characters."""
+    return any(t and _FOREIGN_SCRIPT.search(t) for t in texts)
+
 
 def is_configured() -> bool:
     settings = get_settings()

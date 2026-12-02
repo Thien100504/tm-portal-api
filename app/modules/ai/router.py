@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.ai.limits import chat_rate_limit
-from app.database import get_db
+from app.database import get_db, stream_session
 from app.models.user import User
 from app.modules.ai import service as ai_service
 from app.modules.ai.schemas import (
@@ -43,7 +43,7 @@ router = APIRouter(
 async def get_ai_insights(
     project_id: uuid.UUID,
     lang: str = Query("vi", description="Language: 'vi' or 'en'"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
@@ -53,7 +53,7 @@ async def get_ai_insights(
 @router.get("/ai-metrics", response_model=AIMetricsResponse)
 async def get_ai_metrics(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
@@ -63,7 +63,7 @@ async def get_ai_metrics(
 @router.get("/chat/sessions", response_model=list[ChatSessionResponse])
 async def list_sessions(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
@@ -74,7 +74,7 @@ async def list_sessions(
 async def create_session(
     project_id: uuid.UUID,
     body: ChatSessionCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     project = await get_project_access(project_id, db, current_user)
@@ -93,7 +93,7 @@ async def create_session(
 async def get_messages(
     project_id: uuid.UUID,
     session_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
@@ -109,23 +109,25 @@ async def chat_stream(
     project_id: uuid.UUID,
     session_id: uuid.UUID,
     body: ChatMessageInput,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
     await ai_service.check_chat_ready(db, project_id, session_id, current_user.id)
 
     async def event_stream():
-        async for chunk in ai_service.chat_with_project(
-            db,
-            project_id,
-            session_id,
-            body.content,
-            current_user,
-            lang=body.lang,
-            tz=body.tz,
-        ):
-            yield chunk
+        # its own session: the request's one is closed once this returns
+        async with stream_session() as stream_db:
+            async for chunk in ai_service.chat_with_project(
+                stream_db,
+                project_id,
+                session_id,
+                body.content,
+                current_user,
+                lang=body.lang,
+                tz=body.tz,
+            ):
+                yield chunk
 
     return StreamingResponse(
         event_stream(),
@@ -139,7 +141,7 @@ async def submit_feedback(
     project_id: uuid.UUID,
     metric_id: uuid.UUID,
     body: AIMetricFeedback,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     # rejecting a breakdown deletes subtasks: it needs the right to edit tasks

@@ -31,7 +31,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 @router.get("", response_model=list[ProjectResponse])
 async def get_projects(
     workspace_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the projects the user owns or is a member of."""
@@ -43,7 +43,7 @@ async def get_projects(
 @router.get("/trash", response_model=list[TrashedProjectResponse])
 async def get_trash(
     workspace_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Deleted projects the user can restore or delete for good (their own, or
@@ -78,7 +78,7 @@ async def get_trash(
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 async def create_project(
     project_in: ProjectCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create a project in a workspace the user belongs to."""
@@ -97,7 +97,7 @@ async def create_project(
 @router.get("/{project_id}", response_model=ProjectResponse)
 async def get_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Get a project."""
@@ -109,7 +109,7 @@ async def get_project(
 async def update_project(
     project_id: uuid.UUID,
     project_in: ProjectUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a project. Requires the owner or a Project Manager."""
@@ -136,7 +136,7 @@ async def _check_methodology(
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Move a project to the trash (soft delete): restorable for TRASH_DAYS days,
@@ -174,7 +174,7 @@ async def _trashed_project(db: AsyncSession, project_id: uuid.UUID, user: User):
 @router.post("/{project_id}/restore", status_code=status.HTTP_204_NO_CONTENT)
 async def restore_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Take a project out of the trash. The owner or a workspace admin only."""
@@ -189,7 +189,7 @@ async def restore_project(
 async def delete_project_forever(
     project_id: uuid.UUID,
     confirm: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -211,7 +211,7 @@ async def delete_project_forever(
 @router.post("/{project_id}/archive", response_model=ProjectResponse)
 async def archive_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Archive a project: it can only be viewed until it is restored, and is left
@@ -227,7 +227,7 @@ async def archive_project(
 @router.post("/{project_id}/unarchive", response_model=ProjectResponse)
 async def unarchive_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Bring an archived project back to active. Owner or PM."""
@@ -240,7 +240,7 @@ async def unarchive_project(
 @router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
 async def get_members(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the project members."""
@@ -253,7 +253,7 @@ async def add_member(
     project_id: uuid.UUID,
     member_in: ProjectMemberCreate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Add a member to the project. Owner or PM only."""
@@ -306,7 +306,7 @@ async def remove_member(
     project_id: uuid.UUID,
     user_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Remove a member from the project. Owner or PM only."""
@@ -338,7 +338,7 @@ async def update_member(
     project_id: uuid.UUID,
     user_id: uuid.UUID,
     member_in: ProjectMemberUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a project member.
