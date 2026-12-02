@@ -97,10 +97,15 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
         return db_user
 
     async def search_users(
-        self, db: AsyncSession, query: str, viewer_id: uuid.UUID
+        self,
+        db: AsyncSession,
+        query: str,
+        viewer_id: uuid.UUID,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[User]:
         """Active users matching the email or name who share a team workspace
-        with the viewer (as its owner or an active member)."""
+        with the viewer (as its owner or an active member), or only the given
+        workspace when it is one of those."""
         from app.models.workspace import Workspace, WorkspaceMember
 
         mine = (
@@ -116,6 +121,8 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
                 )
             )
         )
+        if workspace_id is not None:
+            mine = mine.where(Workspace.id == workspace_id)
         teammates = select(WorkspaceMember.user_id).where(
             WorkspaceMember.workspace_id.in_(mine),
             WorkspaceMember.is_deleted.is_(False),

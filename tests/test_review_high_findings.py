@@ -17,7 +17,7 @@ from app.modules.projects.schemas import ProjectMemberCreate
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("password", ["abcdefgh1", "Abcdefghi", "short"])
+@pytest.mark.parametrize("password", ["abcdefgh1", "Abcdefghi", "Xq7"])
 async def test_weak_password_is_a_422_not_a_500(password):
     async def no_db():
         yield MagicMock()
@@ -29,14 +29,22 @@ async def test_weak_password_is_a_422_not_a_500(password):
         ) as client:
             response = await client.post(
                 "/api/v1/auth/register",
-                json={"email": "a@example.com", "full_name": "A", "password": password},
+                json={
+                    "email": "an@example.com",
+                    "full_name": "Nguyễn Văn An",
+                    "password": password,
+                },
             )
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 422
     body = response.json()
     assert body["detail"] == "validation.error"
-    assert body["errors"][0]["loc"][-1] == "password"
+    error = body["errors"][0]
+    assert error["loc"][-1] == "password"
+    # the password itself never comes back (proxies and trackers log bodies)
+    assert "input" not in error and "ctx" not in error
+    assert password not in response.text
 
 
 def test_search_results_leave_out_role_status_and_telegram():

@@ -7,6 +7,7 @@ from app.database import get_db
 from app.events.project_events import project_events
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.modules.workspaces.features import feature_on
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
@@ -276,7 +277,7 @@ async def add_member(
     if (
         workspace is None
         or workspace.type == "personal"
-        or not (workspace.settings or {}).get("enable_members", True)
+        or not feature_on(workspace, "enable_members")
     ):
         raise HTTPException(status_code=400, detail="project.members_disabled")
     if not await project_manager.is_workspace_member(
