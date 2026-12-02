@@ -7,6 +7,7 @@ TEST_PG_URL=postgresql+asyncpg://user:pass@127.0.0.1:5432/tm_search_it
 """
 
 import os
+import unicodedata
 import uuid
 
 import pytest
@@ -112,6 +113,13 @@ async def test_member_search_ignores_accents(db):
     assert {u.id for u in await found("nguyen")} == {viewer.id, duc.id}
     assert [u.id for u in await found("van duc")] == [duc.id]
     assert [u.id for u in await found("ĐỨC")] == [duc.id]
+    # accents and none in one query; pasted NFD text
+    assert [u.id for u in await found("văn duc")] == [duc.id]
+    assert [u.id for u in await found(unicodedata.normalize("NFD", "Văn Đức"))] == [
+        duc.id
+    ]
+    # a typed accent still counts
+    assert await found("vân") == []
     # LIKE wildcards are literal, not "anything"
     assert await found("%") == []
     assert await found("_") == []
