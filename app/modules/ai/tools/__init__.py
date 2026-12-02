@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.user import User
 
 from .automations import _delete_automation, _list_automations, _toggle_automation
-from .common import _failed, _refused, _toast  # noqa: F401
+from .common import _failed, _invalid_reason, _refused, _toast  # noqa: F401
 from .confirm import execute_pending  # noqa: F401
 from .planning import (
     _complete_phase,
@@ -154,9 +154,9 @@ async def dispatch_tool_call(
     except HTTPException as exc:
         return _refused(exc)
     except (ValidationError, ValueError) as exc:
-        reason = str(exc).splitlines()[0] if str(exc) else "invalid input"
         return _failed(
-            f"invalid input ({reason})", reason_key="chatbot.reason.invalid_input"
+            f"invalid input ({_invalid_reason(exc)})",
+            reason_key="chatbot.reason.invalid_input",
         )
     except Exception:
         logger.exception("Assistant tool %s failed", name)

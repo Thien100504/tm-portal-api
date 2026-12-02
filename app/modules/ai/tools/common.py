@@ -23,6 +23,24 @@ from app.modules.sprints.manager import sprint_manager
 from .schema import REASONS
 
 
+def _invalid_reason(exc: Exception) -> str:
+    """What was wrong with the model's arguments, for the model to fix them.
+
+    Built from the field names and pydantic's error types, never from the
+    exception's text: that is shown to the user through the reply, and an
+    exception message can carry internals (CodeQL py/stack-trace-exposure).
+    """
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return "a value has the wrong format"
+    parts = []
+    for err in errors()[:3]:
+        field = ".".join(str(p) for p in err.get("loc", ()) if isinstance(p, str))
+        kind = str(err.get("type", "invalid")).replace("_", " ")
+        parts.append(f"{field}: {kind}" if field else kind)
+    return "; ".join(parts) or "invalid input"
+
+
 def _toast(kind: str, key: str, **params) -> str:
     """Toast marker that the chat UI shows in the user's language (key = i18n key)."""
     payload = json.dumps({"key": key, "params": params}, ensure_ascii=False)

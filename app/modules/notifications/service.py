@@ -14,6 +14,7 @@ process it as an in-app notification.
 
 import json
 import logging
+import re
 import uuid
 
 import httpx
@@ -88,11 +89,19 @@ async def get_unread_count(db, user_id: uuid.UUID) -> int:
         raise HTTPException(status_code=503, detail="server.notification_unavailable")
 
 
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
 async def mark_read(db, notif_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    # Goes into the notification service's URL path: only a UUID gets there.
+    # The router already parses it as one; this keeps it so for any caller.
+    nid = str(notif_id)
+    if not _UUID.fullmatch(nid):
+        return False
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:
             resp = await client.patch(
-                f"{_BASE}/notifications/{notif_id}/read",
+                f"{_BASE}/notifications/{nid}/read",
                 params={"user_id": str(user_id)},
             )
             if resp.status_code == 404:
