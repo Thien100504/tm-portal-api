@@ -95,3 +95,6 @@ update_db.py
 update_roles.py
 seed_*.py
 scripts/debug_*.py
+
+# deploy/update.sh run lock
+deploy/.update.lock
