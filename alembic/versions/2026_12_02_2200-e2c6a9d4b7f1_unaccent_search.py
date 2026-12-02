@@ -25,4 +25,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP EXTENSION IF EXISTS unaccent")
+    # Left in place: it may have been there before this migration (other
+    # code or another schema may use it), and keeping it costs nothing.
+    pass

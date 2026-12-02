@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_manager import BaseManager
-from app.core.text_search import contains_text, escape_like  # noqa: F401
+from app.core.text_search import contains_text
 from app.models.user import User
 from app.modules.auth.schemas import UserCreate, UserUpdate
 from app.modules.auth.security import get_password_hash

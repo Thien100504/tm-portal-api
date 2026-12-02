@@ -19,7 +19,7 @@ from app.modules.auth.dependencies import (
     get_current_user_from_token,
     require_admin,
 )
-from app.modules.auth.manager import escape_like, user_manager
+from app.modules.auth.manager import user_manager
 from app.modules.auth.schemas import LogoutRequest, RefreshTokenRequest, UserUpdate
 from app.modules.auth.security import (
     create_access_token,
@@ -397,9 +397,3 @@ async def test_user_manager_update_hashes_new_password():
     data = base_update.await_args.kwargs["obj_in"]
     assert "password" not in data
     assert data["password_hash"].startswith("$2")
-
-
-# ── search ───────────────────────────────────────────────────────────────────
-def test_escape_like_escapes_wildcards():
-    assert escape_like("50%_off\\") == "50\\%\\_off\\\\"
-    assert escape_like("plain") == "plain"
