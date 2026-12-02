@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.text_search import contains_text
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
@@ -18,15 +19,13 @@ async def global_search(
     if not await project_manager.is_workspace_member(db, workspace_id, user_id):
         return {"projects": [], "tasks": [], "users": []}
 
-    search_term = f"%{q}%"
-
     # 1. Search Projects in the workspace
     project_query = (
         select(Project.id, Project.name)
         .where(
             Project.workspace_id == workspace_id,
             Project.is_deleted.is_(False),
-            Project.name.ilike(search_term),
+            contains_text(Project.name, q),
         )
         .limit(5)
     )
@@ -41,7 +40,7 @@ async def global_search(
             Project.workspace_id == workspace_id,
             Project.is_deleted.is_(False),
             Task.is_deleted.is_(False),
-            Task.title.ilike(search_term),
+            contains_text(Task.title, q),
         )
         .limit(5)
     )
@@ -63,7 +62,7 @@ async def global_search(
         .where(
             WorkspaceMember.workspace_id == workspace_id,
             WorkspaceMember.is_deleted.is_(False),
-            or_(User.full_name.ilike(search_term), User.email.ilike(search_term)),
+            or_(contains_text(User.full_name, q), contains_text(User.email, q)),
         )
         .limit(5)
     )

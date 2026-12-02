@@ -5,14 +5,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.base_manager import BaseManager
+from app.core.text_search import contains_text, escape_like  # noqa: F401
 from app.models.user import User
 from app.modules.auth.schemas import UserCreate, UserUpdate
 from app.modules.auth.security import get_password_hash
-
-
-def escape_like(value: str) -> str:
-    """Escape LIKE/ILIKE wildcards so user input is matched literally."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class UserManager(BaseManager[User, UserCreate, UserUpdate]):
@@ -128,14 +124,13 @@ class UserManager(BaseManager[User, UserCreate, UserUpdate]):
             WorkspaceMember.is_deleted.is_(False),
         )
         owners = select(Workspace.owner_id).where(Workspace.id.in_(mine))
-        like = f"%{escape_like(query)}%"
         stmt = (
             select(self.model)
             .where(
                 self.model.is_active.is_(True),
                 self.model.id.in_(teammates) | self.model.id.in_(owners),
-                self.model.email.ilike(like, escape="\\")
-                | self.model.full_name.ilike(like, escape="\\"),
+                contains_text(self.model.email, query)
+                | contains_text(self.model.full_name, query),
             )
             .order_by(self.model.full_name)
             .limit(20)
