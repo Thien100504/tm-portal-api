@@ -28,7 +28,7 @@ async def add_comment(
     task_id: uuid.UUID,
     comment_in: schemas.CommentCreate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -63,7 +63,7 @@ async def add_comment(
 @router.get("/{task_id}/comments", response_model=list[schemas.CommentResponse])
 async def get_comments(
     task_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)

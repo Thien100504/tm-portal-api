@@ -28,7 +28,7 @@ router = APIRouter(tags=["phases"])
 @router.get("/projects/{project_id}/phases", response_model=list[PhaseResponse])
 async def list_phases(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """The project's phases in order, with how many of their tasks are done."""
@@ -44,7 +44,7 @@ async def list_phases(
 async def create_phase(
     project_id: uuid.UUID,
     phase_in: PhaseCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     project = await get_project_pm_access(project_id, db, current_user)
@@ -61,7 +61,7 @@ async def create_phase(
 async def create_phase_template(
     project_id: uuid.UUID,
     template: PhaseTemplate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """The standard phases at once, for a project that has none yet."""
@@ -75,7 +75,7 @@ async def create_phase_template(
 async def update_phase(
     phase_id: uuid.UUID,
     phase_in: PhaseUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Name, description, planned dates, or its place in the order."""
@@ -89,7 +89,7 @@ async def update_phase(
 async def start_phase(
     phase_id: uuid.UUID,
     body: PhaseTransition,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Refused while an earlier phase is not done, unless override is set."""
@@ -103,7 +103,7 @@ async def start_phase(
 async def complete_phase(
     phase_id: uuid.UUID,
     body: PhaseTransition,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Refused while the phase has open tasks, unless override is set."""
@@ -116,7 +116,7 @@ async def complete_phase(
 @router.post("/phases/{phase_id}/reopen", response_model=PhaseResponse)
 async def reopen_phase(
     phase_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     phase = await phase_manager.get(db, phase_id)
@@ -128,7 +128,7 @@ async def reopen_phase(
 @router.delete("/phases/{phase_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_phase(
     phase_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Its tasks stay in the project, without a phase."""

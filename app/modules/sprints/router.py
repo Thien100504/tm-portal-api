@@ -31,7 +31,7 @@ router = APIRouter(
 @router.get("/projects/{project_id}/sprints", response_model=list[SprintResponse])
 async def get_sprints(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the sprints of the project (ordered by start_date)."""
@@ -48,7 +48,7 @@ async def create_sprint(
     project_id: uuid.UUID,
     sprint_in: SprintCreate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create a sprint. PM/owner only, in a Scrum project."""
@@ -69,7 +69,7 @@ async def create_sprint(
 @router.get("/sprints/{sprint_id}", response_model=SprintResponse)
 async def get_sprint(
     sprint_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     sprint = await _get_sprint_or_404(db, sprint_id)
@@ -81,7 +81,7 @@ async def get_sprint(
 async def update_sprint(
     sprint_id: uuid.UUID,
     sprint_in: SprintUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a sprint (name, goal, planned dates). PM/owner only."""
@@ -100,7 +100,7 @@ async def update_sprint(
 @router.delete("/sprints/{sprint_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_sprint(
     sprint_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete a sprint (only while status = planning)."""
@@ -121,7 +121,7 @@ async def delete_sprint(
 async def start_sprint(
     sprint_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -143,7 +143,7 @@ async def complete_sprint(
     sprint_id: uuid.UUID,
     body: SprintCompleteRequest,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -176,7 +176,7 @@ async def complete_sprint(
 async def reopen_sprint(
     sprint_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -197,7 +197,7 @@ async def reopen_sprint(
 @router.get("/sprints/{sprint_id}/stats", response_model=SprintStats)
 async def get_sprint_stats(
     sprint_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Sprint stats: total, done, incomplete, completion_rate, velocity, actual_days."""
@@ -209,7 +209,7 @@ async def get_sprint_stats(
 @router.get("/sprints/{sprint_id}/burndown")
 async def get_sprint_burndown(
     sprint_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """

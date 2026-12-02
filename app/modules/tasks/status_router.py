@@ -45,7 +45,7 @@ async def _change_status(
 async def bulk_update_task_status(
     body: schemas.TaskBulkStatusUpdate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -91,7 +91,7 @@ async def update_task_status(
     task_id: uuid.UUID,
     status_in: schemas.TaskStatusUpdate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -117,7 +117,7 @@ async def update_task_position(
     task_id: uuid.UUID,
     position_in: schemas.TaskPositionUpdate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -167,7 +167,7 @@ async def assign_task(
     task_id: uuid.UUID,
     assign_in: schemas.TaskAssign,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)

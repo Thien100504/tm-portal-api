@@ -101,7 +101,8 @@ async def revoke_once(token: str, payload: dict) -> bool:
 
 
 async def get_current_user(
-    token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db)
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     """Dependency that resolves the current user from the access token."""
     credentials_exception = HTTPException(

@@ -22,7 +22,7 @@ router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
 @router.get("", response_model=list[WorkspaceResponse])
 async def list_workspaces(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List every workspace the user can access."""
@@ -32,7 +32,7 @@ async def list_workspaces(
 @router.post("", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
 async def create_workspace(
     ws_in: WorkspaceCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create a workspace."""
@@ -42,7 +42,7 @@ async def create_workspace(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 async def get_workspace(
     workspace_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Get a workspace."""
@@ -53,7 +53,7 @@ async def get_workspace(
 async def update_workspace(
     workspace_id: UUID,
     ws_in: WorkspaceUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a workspace (owner or admin only)."""
@@ -65,7 +65,7 @@ async def update_workspace(
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace(
     workspace_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete a workspace (owner or admin only)."""
@@ -75,7 +75,7 @@ async def delete_workspace(
 @router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
 async def get_workspace_members(
     workspace_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the workspace members."""
@@ -87,7 +87,7 @@ async def get_workspace_members(
 )
 async def get_workspace_invitations(
     workspace_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the pending invitations."""
@@ -100,7 +100,7 @@ async def get_workspace_invitations(
 async def invite_workspace_member(
     workspace_id: UUID,
     invite_in: WorkspaceMemberInvite,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Invite a user to the workspace."""
@@ -114,7 +114,7 @@ async def update_workspace_member(
     workspace_id: UUID,
     user_id: UUID,
     member_in: WorkspaceMemberUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Change a member's role in the workspace."""
@@ -129,7 +129,7 @@ async def update_workspace_member(
 async def remove_workspace_member(
     workspace_id: UUID,
     user_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Remove a member from the workspace (soft delete)."""
@@ -144,7 +144,7 @@ async def remove_workspace_member(
 async def cancel_workspace_invitation(
     workspace_id: UUID,
     invite_id: UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Cancel a workspace invitation."""

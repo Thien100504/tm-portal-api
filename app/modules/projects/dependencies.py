@@ -12,7 +12,7 @@ from app.modules.projects.manager import project_manager
 
 async def get_project_access(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ) -> Project:
     """Check that the user can access the project (member or owner)."""
@@ -40,7 +40,7 @@ def require_project_permission(permission_code: str, allow_archived: bool = Fals
 
     async def permission_checker(
         project_id: uuid.UUID,
-        db: AsyncSession = Depends(get_db),
+        db: AsyncSession = Depends(get_db, scope="function"),
         current_user: User = Depends(get_current_active_user),
     ) -> Project:
         project = await project_manager.get_project_for_user(
@@ -72,7 +72,7 @@ def require_project_permission(permission_code: str, allow_archived: bool = Fals
 
 async def get_project_pm_access(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
     allow_archived: bool = False,
 ) -> Project:

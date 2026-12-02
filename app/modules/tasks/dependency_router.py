@@ -32,7 +32,7 @@ async def add_dependency(
     task_id: uuid.UUID,
     dep_in: schemas.TaskDependencyCreate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -60,7 +60,7 @@ async def remove_dependency(
     task_id: uuid.UUID,
     depends_on_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -89,7 +89,7 @@ async def remove_dependency(
 async def get_impacted_dependencies(
     task_id: uuid.UUID,
     delta_days: int,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -118,7 +118,7 @@ async def apply_cascade_deadline(
     task_id: uuid.UUID,
     request: schemas.CascadeDeadlineRequest,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)

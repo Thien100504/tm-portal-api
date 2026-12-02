@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.ai.limits import chat_rate_limit
-from app.database import get_db
+from app.database import get_db, stream_session
 from app.models.user import User
 from app.models.ai import AIChatMessage
 from app.modules.ai import llm, pending_actions, sessions
@@ -51,7 +51,7 @@ async def chat_status(current_user: User = Depends(get_current_active_user)):
 async def list_chat_sessions(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await sessions.list_sessions(db, current_user, workspace_id, project_id)
@@ -64,7 +64,7 @@ async def list_chat_sessions(
 )
 async def create_chat_session(
     body: ChatSessionScopeCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await sessions.create_session(
@@ -76,7 +76,7 @@ async def create_chat_session(
 async def rename_chat_session(
     session_id: uuid.UUID,
     body: ChatSessionRename,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await sessions.rename_session(db, session_id, current_user, body.title)
@@ -85,7 +85,7 @@ async def rename_chat_session(
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_chat_session(
     session_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await sessions.delete_session(db, session_id, current_user)
@@ -95,7 +95,7 @@ async def delete_chat_session(
 @router.get("/sessions/{session_id}/messages", response_model=list[ChatMessageResponse])
 async def list_chat_messages(
     session_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await sessions.session_messages(db, session_id, current_user)
@@ -106,7 +106,7 @@ async def resolve_chat_action(
     session_id: uuid.UUID,
     token: str,
     body: ChatActionDecision,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """The user's click on a confirmation card: the only way a chat delete happens."""
@@ -152,27 +152,40 @@ async def resolve_chat_action(
 async def stream_chat_reply(
     session_id: uuid.UUID,
     body: ChatMessageInput,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     session = await sessions.get_session(db, session_id, current_user)
     if not llm.is_configured():
         raise HTTPException(status_code=503, detail="chatbot.error_not_configured")
 
-    if session.project_id:
-        reply = ai_service.chat_with_project(
-            db,
-            session.project_id,
-            session.id,
-            body.content,
-            current_user,
-            lang=body.lang,
-            tz=body.tz,
-        )
-    else:
-        reply = chat_with_workspace(
-            db, session, body.content, current_user, lang=body.lang, tz=body.tz
-        )
+    async def reply():
+        # its own session: the request's one is closed once this returns
+        async with stream_session() as stream_db:
+            if session.project_id:
+                chunks = ai_service.chat_with_project(
+                    stream_db,
+                    session.project_id,
+                    session.id,
+                    body.content,
+                    current_user,
+                    lang=body.lang,
+                    tz=body.tz,
+                )
+            else:
+                chunks = chat_with_workspace(
+                    stream_db,
+                    session,
+                    body.content,
+                    current_user,
+                    lang=body.lang,
+                    tz=body.tz,
+                )
+            async for chunk in chunks:
+                yield chunk
+
     return StreamingResponse(
-        reply, media_type="text/plain; charset=utf-8", headers=ai_service.STREAM_HEADERS
+        reply(),
+        media_type="text/plain; charset=utf-8",
+        headers=ai_service.STREAM_HEADERS,
     )
