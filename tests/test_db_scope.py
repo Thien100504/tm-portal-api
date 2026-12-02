@@ -20,12 +20,21 @@ def _db_dependencies(dependant, path=()):
         yield from _db_dependencies(sub, trail)
 
 
+def _routes(routes):
+    """Every endpoint route. FastAPI 0.16x keeps an included router as one
+    entry (it holds the original router) instead of copying its routes."""
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            yield from _routes(included.routes)
+        elif isinstance(route, (APIRoute, APIWebSocketRoute)):
+            yield route
+
+
 def test_every_route_commits_before_responding():
     wrong = []
     seen = 0
-    for route in app.routes:
-        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
-            continue
+    for route in _routes(app.routes):
         for trail, scope in _db_dependencies(route.dependant):
             seen += 1
             if scope != "function":
