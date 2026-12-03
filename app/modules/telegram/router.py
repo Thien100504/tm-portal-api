@@ -54,8 +54,9 @@ def _raise(exc: service.TelegramError):
 
 
 @router.get("/bot", response_model=BotInfo)
-async def get_bot(current_user: User = Depends(get_current_active_user)):
-    """Whether the server has a bot, and its @username for the guide."""
+async def get_bot():
+    """Whether the server has a bot, and its @username. Public: the user guide
+    (/docs, no sign-in) names the bot to add; the name is public anyway."""
     try:
         name = await service.bot_username()
     except service.TelegramError:

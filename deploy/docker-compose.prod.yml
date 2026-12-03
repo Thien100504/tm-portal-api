@@ -211,6 +211,12 @@ services:
       - api
     logging: *logging
 
+  # The user guide (tm-docs), reached through web at /docs/
+  docs:
+    image: ${REGISTRY:-ghcr.io/thien100504}/tm-docs:${DOCS_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+
 volumes:
   postgres_data:
   redis_data:

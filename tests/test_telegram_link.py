@@ -186,3 +186,20 @@ async def test_a_topic_code_sent_outside_a_topic_can_be_sent_again(redis):
         found = await service.link_result(link)
     assert found["topic"] == {"id": "5", "name": None}
     assert "topic" in replies[0] and "Connected" in replies[1]
+
+
+@pytest.mark.asyncio
+async def test_the_bot_name_is_public_and_links_need_sign_in():
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app
+
+    with patch.object(service, "bot_username", AsyncMock(return_value="TaskFlowBot")):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://t"
+        ) as c:
+            bot = await c.get("/api/v1/telegram/bot")
+            link = await c.post("/api/v1/telegram/links", json={"kind": "group"})
+    assert bot.status_code == 200
+    assert bot.json() == {"configured": True, "username": "TaskFlowBot"}
+    assert link.status_code == 401
