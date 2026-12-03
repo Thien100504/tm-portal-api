@@ -74,6 +74,7 @@ async def dispatch_tool_call(
     features: dict[str, bool] | None = None,
     methodology: str | None = None,
     archived: bool = False,
+    tz: str | None = None,
 ) -> str:
     try:
         if hasattr(tool_call, "function"):
@@ -150,6 +151,7 @@ async def dispatch_tool_call(
             session_id=session_id,
             features=features or {},
             methodology=methodology,
+            tz=tz,
         )
     except HTTPException as exc:
         return _refused(exc)

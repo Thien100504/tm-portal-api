@@ -38,6 +38,10 @@ TOOLS_SCHEMA = [
                         "type": "string",
                         "description": "Sprint name (list_sprints), 'current' for the active sprint, or 'backlog' (the default)",
                     },
+                    "deadline": {
+                        "type": "string",
+                        "description": "Due date YYYY-MM-DD in the user's calendar (work it out from NOW for 'tomorrow', 'next Friday'...)",
+                    },
                 },
                 "required": ["title"],
             },
@@ -47,7 +51,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "update_task",
-            "description": "Change a task's status, priority, title, assignee, epic, sprint or phase (look up the ID with list_tasks).",
+            "description": "Change a task's status, priority, title, deadline, assignee, epic, sprint or phase (look up the ID with list_tasks).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -70,6 +74,10 @@ TOOLS_SCHEMA = [
                     "sprint": {
                         "type": "string",
                         "description": "Move it to a sprint: its name (list_sprints), 'current' for the active sprint, or 'backlog' to take it out",
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "description": "Due date YYYY-MM-DD in the user's calendar (work it out from NOW for 'tomorrow', 'next Friday'...), or 'none' to remove it",
                     },
                 },
                 "required": ["task_id"],
@@ -110,7 +118,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "list_tasks",
-            "description": "List the project's tasks (with IDs, status, assignee, epic).",
+            "description": "List the project's tasks (with IDs, status, priority, deadline, assignee, epic).",
             "parameters": {
                 "type": "object",
                 "properties": {
