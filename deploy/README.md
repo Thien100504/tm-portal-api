@@ -1,10 +1,13 @@
 # Server operations
 
 Files in this folder live in `/opt/taskmanager` on the server, next to its `.env` (copy of `.env.example`).
+`update.sh` keeps them in step with the release: they ship inside the API image, and a
+changed file replaces the server's copy (the old one is kept as `<file>.before-<time>`).
+`.env` is never touched: a new variable the compose file needs still goes there by hand.
 
 | Script | What it does |
 |---|---|
-| `update.sh` | Pulls the images for `TAG` / `NOTIFY_TAG`, backs up the database when an image changed (new images migrate it on start), then starts them |
+| `update.sh` | Pulls the images for `TAG` / `NOTIFY_TAG`, takes the deploy files (compose file, these scripts) from the new API image, backs up the database when an image changed (new images migrate it on start), then starts them |
 | `backup.sh` | `pg_dump` of portal-api's database and worker.notify's own one into `backups/` (7 daily, 4 weekly, 5 before each update / rollback, per database) |
 | `restore.sh <dump>` | Replaces a database with a dump: `taskmanager_notify-*` files go into worker.notify's, the others into portal-api's (backs up the current data first) |
 | `rollback.sh <vX.Y.Z\|latest> [--dry-run]` | Moves portal-api + portal-ui to another release, downgrading the database first when that release is older |
