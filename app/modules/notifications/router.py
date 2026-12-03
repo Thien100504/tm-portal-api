@@ -24,7 +24,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 async def list_notifications(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await notif_svc.get_for_user(db, current_user.id, limit=limit, offset=offset)
@@ -32,7 +32,7 @@ async def list_notifications(
 
 @router.get("/unread-count")
 async def unread_count(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     count = await notif_svc.get_unread_count(db, current_user.id)
@@ -41,7 +41,7 @@ async def unread_count(
 
 @router.patch("/read-all")
 async def read_all(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     updated = await notif_svc.mark_all_read(db, current_user.id)
@@ -51,7 +51,7 @@ async def read_all(
 @router.patch("/{notif_id}/read")
 async def read_one(
     notif_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     ok = await notif_svc.mark_read(db, notif_id, current_user.id)

@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,8 +11,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
-from app.modules.ai import chat_router, sessions, workspace_chat
-from app.modules.ai import llm
+from app.modules.ai import chat_router, llm, sessions, workspace_chat
 
 
 def _sql(stmt) -> str:
@@ -201,7 +201,18 @@ async def test_stream_goes_to_the_assistant_of_the_sessions_scope(project_scoped
         workspace_id=uuid.uuid4(),
         project_id=uuid.uuid4() if project_scoped else None,
     )
-    project_chat, workspace_chat_fn = MagicMock(), MagicMock()
+
+    async def reply(*_args, **_kwargs):
+        yield "ok"
+
+    project_chat = MagicMock(side_effect=reply)
+    workspace_chat_fn = MagicMock(side_effect=reply)
+    request_db, stream_db = AsyncMock(), AsyncMock()
+
+    @asynccontextmanager
+    async def fake_stream_session():
+        yield stream_db
+
     with (
         patch.object(
             chat_router.sessions, "get_session", AsyncMock(return_value=session)
@@ -209,18 +220,23 @@ async def test_stream_goes_to_the_assistant_of_the_sessions_scope(project_scoped
         patch.object(llm, "is_configured", return_value=True),
         patch.object(chat_router.ai_service, "chat_with_project", project_chat),
         patch.object(chat_router, "chat_with_workspace", workspace_chat_fn),
+        patch.object(chat_router, "stream_session", fake_stream_session),
     ):
-        await chat_router.stream_chat_reply(
+        response = await chat_router.stream_chat_reply(
             session.id,
             SimpleNamespace(content="hi", lang="en", tz="Asia/Tokyo"),
-            AsyncMock(),
+            request_db,
             SimpleNamespace(id=uuid.uuid4()),
         )
+        chunks = [chunk async for chunk in response.body_iterator]
+    assert chunks == ["ok"]
     assert project_chat.called is project_scoped
     assert workspace_chat_fn.called is not project_scoped
-    # the browser's time zone reaches the assistant
     called = project_chat if project_scoped else workspace_chat_fn
+    # the browser's time zone reaches the assistant
     assert called.call_args.kwargs["tz"] == "Asia/Tokyo"
+    # the stream runs after the request's session is closed: it has its own
+    assert called.call_args.args[0] is stream_db
 
 
 @pytest.mark.asyncio

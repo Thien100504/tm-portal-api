@@ -43,7 +43,7 @@ router = APIRouter(
 )
 async def list_rules(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """List the automation rules of the project."""
@@ -59,7 +59,7 @@ async def list_rules(
 async def create_rule(
     project_id: uuid.UUID,
     rule_in: AutomationRuleCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Create an automation rule. PM/owner only."""
@@ -75,7 +75,7 @@ async def create_rule(
 @router.get("/automations/{rule_id}", response_model=AutomationRuleResponse)
 async def get_rule(
     rule_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     rule = await _get_or_404(db, rule_id)
@@ -87,7 +87,7 @@ async def get_rule(
 async def update_rule(
     rule_id: uuid.UUID,
     rule_in: AutomationRuleUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Update a rule. PM/owner only."""
@@ -101,7 +101,7 @@ async def update_rule(
 @router.delete("/automations/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_rule(
     rule_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete a rule. PM/owner only."""
@@ -114,7 +114,7 @@ async def delete_rule(
 @router.patch("/automations/{rule_id}/toggle", response_model=AutomationRuleResponse)
 async def toggle_rule(
     rule_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Enable/disable a rule. PM/owner only."""

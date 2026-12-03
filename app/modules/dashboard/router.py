@@ -38,7 +38,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 @router.get("/stats", response_model=PersonalStats)
 async def get_personal_stats(
     workspace_id: uuid.UUID | None = Query(None, description="Filter by workspace"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -68,7 +68,7 @@ async def get_on_time(
         None, description="First day (default: 30 days ago)"
     ),
     date_to: date | None = Query(None, description="Last day (default: today)"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """
@@ -90,7 +90,7 @@ async def get_on_time(
 
 @router.get("/admin-stats", response_model=AdminStats)
 async def get_admin_stats(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """

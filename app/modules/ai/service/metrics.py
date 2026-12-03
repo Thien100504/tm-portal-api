@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.log_safe import one_line
 from app.models.ai import AIMetric
 from app.models.project import Project, ProjectMember
 from app.models.task import Task
@@ -207,7 +208,7 @@ async def update_metric_feedback(
         deleted_ids = [row[0] for row in result.fetchall()]
         logger.info(
             "Rejected breakdown metric=%s task=%s → soft-deleted %d subtasks: %s",
-            metric_id,
+            one_line(metric_id),
             metric.task_id,
             len(deleted_ids),
             deleted_ids,

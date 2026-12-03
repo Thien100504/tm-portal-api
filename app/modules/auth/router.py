@@ -76,7 +76,9 @@ def _issue_tokens(user: User, response: Response | None = None) -> dict:
     response_model=schemas.UserResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def register(user_in: schemas.UserCreate, db: AsyncSession = Depends(get_db)):
+async def register(
+    user_in: schemas.UserCreate, db: AsyncSession = Depends(get_db, scope="function")
+):
     """
     Register a new account.
     """
@@ -93,7 +95,7 @@ async def register(user_in: schemas.UserCreate, db: AsyncSession = Depends(get_d
 @router.post("/login", response_model=schemas.TokenResponse)
 async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     response: Response = None,
 ):
     """
@@ -204,7 +206,7 @@ async def verify_google_credential(credential: str) -> google.GoogleIdentity:
 @router.post("/google", response_model=schemas.TokenResponse)
 async def google_login(
     body: schemas.GoogleLoginRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     response: Response = None,
 ):
     """
@@ -274,7 +276,8 @@ async def forgot_password(
 
 @router.post("/reset-password")
 async def reset_password(
-    body: schemas.ResetPasswordRequest, db: AsyncSession = Depends(get_db)
+    body: schemas.ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Set a new password with the token from the email; every existing session
     of the account is signed out."""
@@ -289,7 +292,7 @@ async def reset_password(
 @router.post("/refresh", response_model=schemas.TokenResponse)
 async def refresh_token(
     request: schemas.RefreshTokenRequest | None = None,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     response: Response = None,
     tm_refresh: str | None = Cookie(None),
 ):

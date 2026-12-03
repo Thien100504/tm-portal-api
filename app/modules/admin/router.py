@@ -19,7 +19,7 @@ router = APIRouter(
 
 
 @router.get("/users", response_model=list[AdminUserResponse])
-async def list_users(db: AsyncSession = Depends(get_db)):
+async def list_users(db: AsyncSession = Depends(get_db, scope="function")):
     """List every user of the system (admin only)."""
     return await admin_manager.list_users(db)
 
@@ -28,7 +28,7 @@ async def list_users(db: AsyncSession = Depends(get_db)):
 async def update_user_role(
     user_id: UUID,
     role: str = Body(..., embed=True),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_admin),
 ):
     """Change a user's system role (admin only)."""
@@ -45,7 +45,7 @@ async def update_user_role(
 async def update_user_status(
     user_id: UUID,
     is_active: bool = Body(..., embed=True),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_admin),
 ):
     """Activate/deactivate a user (admin only)."""
@@ -55,14 +55,16 @@ async def update_user_status(
 
 
 @router.get("/workspaces", response_model=list[WorkspaceAdminResponse])
-async def list_workspaces(db: AsyncSession = Depends(get_db)):
+async def list_workspaces(db: AsyncSession = Depends(get_db, scope="function")):
     """List every workspace (admin only)."""
     return await admin_manager.list_workspaces(db)
 
 
 @router.put("/users/{user_id}/profile", response_model=AdminUserResponse)
 async def update_user_profile(
-    user_id: UUID, profile_in: AdminUserUpdate, db: AsyncSession = Depends(get_db)
+    user_id: UUID,
+    profile_in: AdminUserUpdate,
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Update a user's name and email (admin only)."""
     return await admin_manager.update_user_profile(
@@ -77,7 +79,7 @@ async def update_user_profile(
 async def reset_user_password(
     user_id: UUID,
     new_password: str = Body(..., embed=True),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Reset a user's password (admin only)."""
     if len(new_password) < 6:

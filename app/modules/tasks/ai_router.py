@@ -32,7 +32,7 @@ router = APIRouter()
 async def request_ai_breakdown(
     task_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -63,7 +63,7 @@ async def request_ai_breakdown(
 async def request_ai_estimate(
     task_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)

@@ -2,7 +2,7 @@
 
 import unicodedata
 
-from sqlalchemy import String, func
+from sqlalchemy import String, and_, func
 from sqlalchemy.sql.elements import ColumnElement
 
 
@@ -18,16 +18,32 @@ def strip_accents(text: str) -> str:
     return plain.replace("đ", "d").replace("Đ", "D")
 
 
+def normalize_query(text: str) -> str:
+    """NFC, the form the database holds. Text pasted from macOS is often NFD
+    ("e" + combining accent), which ILIKE does not match against NFC rows."""
+    return unicodedata.normalize("NFC", text)
+
+
 def contains_text(column, text: str) -> ColumnElement[bool]:
-    """`column` contains `text`, ignoring case, and ignoring accents when the
-    user typed none.
+    """`column` contains `text`, ignoring case, and ignoring accents the user
+    did not type.
 
     People often search Vietnamese without its accents: "nguyen" finds
     "Nguyễn" and "duc" finds "Đức". Accents that were typed are meant, though:
-    "thánh" does not find "Thanh". Ignoring them needs Postgres' unaccent
-    extension (migration e2c6a9d4b7f1).
+    "thánh" does not find "Thanh". Typing both kinds in one query is common
+    ("nguyễn van"), so the whole query is matched without accents, and each
+    word typed with accents must also be there with those accents.
+    Ignoring accents needs Postgres' unaccent extension (migration
+    e2c6a9d4b7f1).
     """
-    pattern = f"%{escape_like(text)}%"
-    if strip_accents(text) != text:
-        return column.ilike(pattern, escape="\\")
-    return func.unaccent(column, type_=String).ilike(pattern, escape="\\")
+    text = normalize_query(text)
+    plain = strip_accents(text)
+    match = func.unaccent(column, type_=String).ilike(
+        f"%{escape_like(plain)}%", escape="\\"
+    )
+    accented = [w for w in text.split() if strip_accents(w) != w]
+    if not accented:
+        return match
+    return and_(
+        match, *(column.ilike(f"%{escape_like(w)}%", escape="\\") for w in accented)
+    )

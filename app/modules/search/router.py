@@ -16,7 +16,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 async def global_search(
     q: str = Query(..., min_length=1),
     workspace_id: uuid.UUID = Query(...),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     return await service.global_search(db, q, workspace_id, current_user.id)

@@ -20,6 +20,8 @@ from collections import defaultdict
 import redis.asyncio as aioredis
 from fastapi import WebSocket
 
+from app.core.log_safe import one_line
+
 logger = logging.getLogger(__name__)
 
 # Module-level Redis pool — initialised once in lifespan, shared across all broadcasts.
@@ -67,7 +69,9 @@ class ConnectionManager:
         if user_id:
             self.user_connections[user_id].append(websocket)
             self._ws_user[id(websocket)] = user_id  # WS-3: track mapping
-        logger.info("WS connected: project=%s user=%s", project_id, user_id)
+        logger.info(
+            "WS connected: project=%s user=%s", one_line(project_id), one_line(user_id)
+        )
 
     def disconnect(
         self,

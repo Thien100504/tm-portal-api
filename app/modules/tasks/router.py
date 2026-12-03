@@ -42,7 +42,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 async def create_task(
     task_in: schemas.TaskCreate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await require_project_permission("task.create")(
@@ -78,7 +78,7 @@ async def create_task(
 @router.get("/my-day", response_model=list[schemas.TaskResponse])
 async def get_my_day_tasks(
     workspace_id: uuid.UUID | None = Query(None, description="Filter by workspace"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     from datetime import date
@@ -118,7 +118,7 @@ async def get_my_day_tasks(
 @router.get("", response_model=list[schemas.TaskResponse])
 async def get_tasks(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     await get_project_access(project_id, db, current_user)
@@ -128,7 +128,7 @@ async def get_tasks(
 @router.get("/{task_id}", response_model=schemas.TaskResponse)
 async def get_task(
     task_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -143,7 +143,7 @@ async def update_task(
     task_id: uuid.UUID,
     task_in: schemas.TaskUpdate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
@@ -181,7 +181,7 @@ async def update_task(
 async def delete_task(
     task_id: uuid.UUID,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     task = await task_manager.get_by_id(db, task_id)
