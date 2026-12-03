@@ -183,6 +183,24 @@ async def _resolve_sprint(
     return sprint.id, sprint.name, None
 
 
+def _deadline_arg(value, tz: str | None):
+    """deadline argument -> (deadline, clear, error).
+
+    A date (YYYY-MM-DD) is the end of that day in the user's time zone, like the
+    task form; 'none' clears the deadline.
+    """
+    from app.modules.ai.user_time import deadline_from_day
+
+    text = str(value or "").strip()
+    if text.lower() in ("none", "null", ""):
+        return None, True, None
+    try:
+        day = date.fromisoformat(text[:10])
+    except ValueError:
+        return None, False, "deadline must be a date like 2026-12-10, or 'none'"
+    return deadline_from_day(day, tz), False, None
+
+
 def _epic_arg(value) -> tuple[uuid.UUID | None, bool]:
     """epic_id argument -> (id, clear)."""
     if value is None:

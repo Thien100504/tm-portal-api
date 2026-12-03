@@ -31,6 +31,7 @@ from app.modules.ai.service import (
     run_chat,
 )
 from app.modules.ai.tools import DATA_NOTICE, _invalid_reason, _toast
+from app.modules.ai.user_time import local_day
 from app.modules.projects.manager import project_manager
 
 logger = logging.getLogger(__name__)
@@ -119,6 +120,10 @@ WORKSPACE_TOOLS = [
                     "assignee": {
                         "type": "string",
                         "description": "'me', or a member's name or email (team workspaces)",
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "description": "Due date YYYY-MM-DD in the user's calendar (work it out from NOW for 'tomorrow', 'next Friday'...)",
                     },
                 },
                 "required": ["project", "title"],
@@ -248,7 +253,11 @@ def _find_project(
 
 
 async def _create_task_in_project(
-    db: AsyncSession, args: dict, projects: list[Project], user: User
+    db: AsyncSession,
+    args: dict,
+    projects: list[Project],
+    user: User,
+    tz: str | None = None,
 ) -> str:
     """Create the task through the project assistant's own tool, so it gets the
     same checks: the user's task.create permission in that project, the
@@ -272,6 +281,7 @@ async def _create_task_in_project(
         features=workspace_features(workspace),
         methodology=getattr(project, "methodology", None) or "kanban",
         archived=getattr(project, "status", None) == "archived",
+        tz=tz,
     )
     return result.replace(
         "OK: created task", f"OK: in project '{project.name}', created task", 1
@@ -284,6 +294,7 @@ async def dispatch_workspace_tool(
     user: User,
     db: AsyncSession,
     workspace_id: uuid.UUID | None = None,
+    tz: str | None = None,
 ) -> str:
     name = tool_call.get("function", {}).get("name")
     try:
@@ -299,7 +310,7 @@ async def dispatch_workspace_tool(
         return DATA_NOTICE + lines if lines else "No projects."
 
     if name == "create_task":
-        return await _create_task_in_project(db, args, projects, user)
+        return await _create_task_in_project(db, args, projects, user, tz=tz)
 
     if name == "list_tasks":
         targets = projects
@@ -343,7 +354,7 @@ async def dispatch_workspace_tool(
         return DATA_NOTICE + "\n".join(
             f"- [{names[t.project_id]}] {t.title} | status: {t.status} | priority: {t.priority}"
             f" | assignee: {assignee or 'unassigned'}"
-            f" | deadline: {t.deadline.date().isoformat() if t.deadline else 'none'}"
+            f" | deadline: {local_day(t.deadline, tz)}"
             for t, assignee in rows
         )
 
@@ -421,7 +432,7 @@ COMMUNICATION INSTRUCTIONS:
 
     async def dispatch(tc: dict) -> str:
         return await dispatch_workspace_tool(
-            tc, projects, current_user, db, workspace_id=session.workspace_id
+            tc, projects, current_user, db, workspace_id=session.workspace_id, tz=tz
         )
 
     async for piece in run_chat(

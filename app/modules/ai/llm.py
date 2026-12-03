@@ -40,6 +40,15 @@ SCRIPT_RULE = (
 )
 
 
+def drop_foreign_script(text: str) -> str:
+    """The text without Chinese, Japanese or Korean characters.
+
+    The chat reply is streamed as it comes, so it cannot be asked for again like
+    the insights summary: a slipped-in word ("gợi ý một deadline合理") is dropped
+    instead, which leaves the Vietnamese sentence readable."""
+    return _FOREIGN_SCRIPT.sub("", text) if text else text
+
+
 def has_foreign_script(*texts: str | None) -> bool:
     """True when any text holds Chinese, Japanese or Korean characters."""
     return any(t and _FOREIGN_SCRIPT.search(t) for t in texts)

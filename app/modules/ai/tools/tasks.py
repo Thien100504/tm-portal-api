@@ -12,12 +12,14 @@ from app.events.task_events import task_events
 from app.models.epic import Epic
 from app.models.task import Task
 from app.models.user import User
+from app.modules.ai.user_time import local_day
 from app.modules.automation.manager import automation_manager
 from app.modules.tasks.manager import task_manager
 from app.modules.tasks.schemas import TaskCreate, TaskUpdate
 from app.modules.tasks.status import change_task_status
 
 from .common import (
+    _deadline_arg,
     _epic_arg,
     _failed,
     _members,
@@ -56,7 +58,9 @@ SUSPICIOUS_TITLES = (
 )
 
 
-async def _create_task(db, args, project_id, user, features, methodology=None, **_):
+async def _create_task(
+    db, args, project_id, user, features, methodology=None, tz=None, **_
+):
     title = str(args.get("title") or "").strip()
     if len(title) < 2 or any(p in title.lower() for p in SUSPICIOUS_TITLES):
         return _failed(
@@ -100,6 +104,14 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
 
     phase_id = _uuid(args.get("phase_id")) if methodology == "waterfall" else None
 
+    deadline = None
+    if args.get("deadline"):
+        deadline, _, error = _deadline_arg(args["deadline"], tz)
+        if error:
+            return _failed(
+                error, reason_key="chatbot.reason.invalid_input", toast=False
+            )
+
     sprint_id, sprint_name = None, None
     if args.get("sprint") and _sprint_allowed(features, methodology):
         sprint_id, sprint_name, error = await _resolve_sprint(
@@ -117,6 +129,7 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
         epic_id=epic_id,
         phase_id=phase_id,
         sprint_id=sprint_id,
+        deadline=deadline,
     )
     background = BackgroundTasks()
     async with _write(db):
@@ -136,12 +149,16 @@ async def _create_task(db, args, project_id, user, features, methodology=None, *
         who = f", assigned to {assignee.full_name if assignee else 'a member'}"
     toast = _toast("success", "chatbot.toast.task_created", title=task.title)
     where = f", in sprint '{sprint_name}'" if sprint_name else ""
+    due = f", deadline {local_day(task.deadline, tz)}" if task.deadline else ""
     return _ok(
-        f"created task '{task.title}' (priority {task.priority}{who}{where})", toast
+        f"created task '{task.title}' (priority {task.priority}{due}{who}{where})",
+        toast,
     )
 
 
-async def _update_task(db, args, project_id, user, features, methodology=None, **_):
+async def _update_task(
+    db, args, project_id, user, features, methodology=None, tz=None, **_
+):
     task = await task_manager.get_by_id(db, _uuid(args.get("task_id")))
     if not task or task.project_id != project_id:
         return _failed(
@@ -162,6 +179,14 @@ async def _update_task(db, args, project_id, user, features, methodology=None, *
         changes["title"] = str(args["title"]).strip()
     if args.get("priority") in PRIORITIES:
         changes["priority"] = args["priority"]
+    if "deadline" in args:
+        deadline, clear, error = _deadline_arg(args["deadline"], tz)
+        if error:
+            return _failed(
+                error, reason_key="chatbot.reason.invalid_input", toast=False
+            )
+        if deadline or clear:
+            changes["deadline"] = deadline
     if "epic_id" in args and features.get("enable_epics", True):
         epic_id, clear = _epic_arg(args["epic_id"])
         if epic_id or clear:
@@ -185,6 +210,17 @@ async def _update_task(db, args, project_id, user, features, methodology=None, *
         if error:
             return _failed(error, reason_key="chatbot.reason.member_not_found")
         assign = new_assignee != task.assignee_id
+
+    # values the task already has are no change (the model sometimes re-sends
+    # them, then said it had "updated" a task nothing happened to)
+    changes = {k: v for k, v in changes.items() if getattr(task, k) != v}
+    if not changes and not assign and not (status and status != task.status):
+        return _ok(
+            f"nothing changed: task '{task.title}' already has these values "
+            f"(status: {task.status}, priority: {task.priority}, "
+            f"deadline: {local_day(task.deadline, tz)}). Tell the user it was "
+            "already so; do not say you updated it."
+        )
 
     old_priority = task.priority
     background = BackgroundTasks()
@@ -235,7 +271,8 @@ async def _update_task(db, args, project_id, user, features, methodology=None, *
 
     toast = _toast("success", "chatbot.toast.task_updated", title=task.title)
     return _ok(
-        f"updated task '{task.title}' (status: {task.status}, priority: {task.priority})",
+        f"updated task '{task.title}' (status: {task.status}, priority: {task.priority}, "
+        f"deadline: {local_day(task.deadline, tz)})",
         toast,
     )
 
@@ -303,7 +340,7 @@ async def _restore_task(db, args, project_id, **_):
     return _ok(f"restored task '{task.title}'", toast)
 
 
-async def _list_tasks(db, args, project_id, **_):
+async def _list_tasks(db, args, project_id, tz=None, **_):
     try:
         limit = max(1, min(int(args.get("limit") or 20), 50))
     except (TypeError, ValueError):
@@ -321,7 +358,8 @@ async def _list_tasks(db, args, project_id, **_):
     if not rows:
         return "OK: no tasks found."
     lines = [
-        f"- {t.title} | status: {t.status} | priority: {t.priority} | assignee: {assignee or 'none'}"
+        f"- {t.title} | status: {t.status} | priority: {t.priority}"
+        f" | deadline: {local_day(t.deadline, tz)} | assignee: {assignee or 'none'}"
         f" | epic: {epic or 'none'}{' | DELETED' if t.is_deleted else ''} | ID: `{t.id}`"
         for t, assignee, epic in rows
     ]

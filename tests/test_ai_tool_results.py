@@ -357,6 +357,7 @@ async def test_a_personal_task_is_assigned_by_the_task_manager(allowed):
         project_id=uuid.uuid4(),
         title="Viết báo cáo",
         priority="medium",
+        deadline=None,
         assignee_id=user.id,
     )
     create = AsyncMock(return_value=created)
@@ -634,6 +635,7 @@ async def test_create_task_in_the_current_sprint(allowed):
         project_id=uuid.uuid4(),
         title="Pay",
         priority="high",
+        deadline=None,
         assignee_id=None,
     )
     create = AsyncMock(return_value=created)
