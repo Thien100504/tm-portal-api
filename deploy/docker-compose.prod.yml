@@ -28,6 +28,8 @@ x-app-env: &app-env
   AI_TASK_MODEL: ${AI_TASK_MODEL:-}
   AI_MAX_TOKENS: ${AI_MAX_TOKENS:-4096}
   NOTIFICATION_SERVICE_URL: http://notify:8002
+  # the API reads the bot's updates to connect groups ("Connect Telegram")
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
   INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
   CORS_ORIGINS: ${CORS_ORIGINS:-[]}
   ENVIRONMENT: production
@@ -207,6 +209,12 @@ services:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:
       - api
+    logging: *logging
+
+  # The user guide (tm-docs), reached through web at /docs/
+  docs:
+    image: ${REGISTRY:-ghcr.io/thien100504}/tm-docs:${DOCS_TAG:-latest}
+    restart: unless-stopped
     logging: *logging
 
 volumes:

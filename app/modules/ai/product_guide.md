@@ -18,8 +18,9 @@ described here, say TaskManager does not have it (do not invent screens such as
   are hidden.
 - **Project**: holds tasks, sprints or phases, epics and automation rules. Left
   sidebar → Projects → "Create new project" (name, description, way of working,
-  start/end dates, optional Telegram group chat ID for notifications via the bot
-  @TM_1005_BOT).
+  start/end dates, optional Telegram group for notifications: add the system's
+  bot to the group, click "Connect automatically" and send the /link command it
+  shows in the group; guide: /docs/guide/telegram).
 - **Way of working** (chosen when creating the project, changed later with "Edit
   project"): Kanban (continuous flow on a board, no sprints), Scrum (work in
   sprints; only where the workspace uses sprints, so not in a personal

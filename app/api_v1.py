@@ -21,6 +21,7 @@ from app.modules.rbac.router import router as rbac_router
 from app.modules.search.router import router as search_router
 from app.modules.sprints.router import router as sprint_router
 from app.modules.tasks.router import router as task_router
+from app.modules.telegram.router import router as telegram_router
 from app.modules.phases.router import router as phase_router
 from app.modules.users.router import router as users_router
 from app.modules.workspaces.router import router as workspace_router
@@ -45,6 +46,7 @@ api_v1_router.include_router(workspace_router)  # /api/v1/workspaces/...
 api_v1_router.include_router(epic_router)  # /api/v1/epics/...
 api_v1_router.include_router(rbac_router)  # /api/v1/roles/...
 api_v1_router.include_router(search_router)  # /api/v1/search
+api_v1_router.include_router(telegram_router)  # /api/v1/telegram/...
 
 
 @api_v1_router.get("/version", tags=["health"])
