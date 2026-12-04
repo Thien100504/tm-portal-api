@@ -219,7 +219,7 @@ async def chat_with_project(
     waterfall = methodology == "waterfall"
     tools = tools_for(features, methodology)
     features_off = [label for key, label in FEATURE_LABELS.items() if not features[key]]
-    can_do = ["tasks"] + [
+    can_do = ["details (name, description, start and end dates)", "tasks"] + [
         label for key, label in FEATURE_LABELS.items() if features[key]
     ]
     if waterfall:  # planned in phases, not sprints
@@ -349,6 +349,7 @@ You have access to project data and help users manage their work more effectivel
 
 CURRENT PROJECT DATA:
 - Project name: {project.name}
+- Start date: {getattr(project, "start_date", None) or "not set"} | End date: {getattr(project, "end_date", None) or "not set"}
 - Type: {"Personal workspace (one person)" if is_personal else "Team workspace"}{chr(10) + "- ARCHIVED: this project can only be viewed. Do not try to change anything; say a project manager can restore it from the Projects page (Archived tab)." if getattr(project, "status", None) == "archived" else ""}
 - Not used in this workspace: {", ".join(features_off) if features_off else "nothing (every feature is on)"}
 - Way of working: {methodology.capitalize()}{" (phases run one after another; sprints are not used)" if waterfall else "" if methodology == "scrum" else " (continuous flow on the board; sprints are not used)"}
