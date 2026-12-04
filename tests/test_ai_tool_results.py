@@ -84,6 +84,7 @@ def test_a_personal_workspace_gets_no_sprint_epic_member_or_rule_tools():
         "delete_tasks",
         "restore_task",
         "list_tasks",
+        "update_project",  # the owner edits their own project's details
     }
     # one person: no assignee to pick, no epic to choose
     assert "assignee" not in _props(offered, "create_task")

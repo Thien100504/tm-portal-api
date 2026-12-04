@@ -233,6 +233,31 @@ TOOLS_SCHEMA = [
     {
         "type": "function",
         "function": {
+            "name": "update_project",
+            "description": (
+                "Change this project's own details: name, description, start date, end "
+                "date (the Edit project form). ONLY when the user asks to change them."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "start_date": {
+                        "type": "string",
+                        "description": "YYYY-MM-DD in the user's calendar (work it out from NOW for 'next Monday'...), or 'none' to clear it",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "description": "YYYY-MM-DD, or 'none' to clear it; not before the start date",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "list_phases",
             "description": "List the phases of this Waterfall project in order, with status, dates and how many tasks are done.",
             "parameters": {"type": "object", "properties": {}},
@@ -342,6 +367,7 @@ TOOL_PERMISSIONS = {
     "complete_sprint": "sprint.manage",
     "create_epic": "project.settings",
     "update_epic": "project.settings",
+    "update_project": "project.settings",
     "create_phase": "project.settings",
     "start_phase": "project.settings",
     "complete_phase": "project.settings",
