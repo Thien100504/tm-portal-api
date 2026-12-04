@@ -37,6 +37,7 @@ from .planning import (
     _start_sprint,
     _update_epic,
 )
+from .project import _update_project
 from .schema import (  # noqa: F401
     DATA_NOTICE,
     FEATURE_LABELS,
@@ -179,6 +180,7 @@ _HANDLERS = {
     "list_epics": _list_epics,
     "create_epic": _create_epic,
     "update_epic": _update_epic,
+    "update_project": _update_project,
     "list_phases": _list_phases,
     "create_phase": _create_phase,
     "start_phase": _start_phase,

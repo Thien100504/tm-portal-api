@@ -144,8 +144,9 @@ described here, say TaskManager does not have it (do not invent screens such as
   The scope picker at the top of the sidebar chooses who you talk to:
   "Whole workspace" (questions across all projects; can create projects, and
   tasks in a project you name, optionally in one of its sprints) or one
-  project. In a project it can create and update tasks (deadline, assignee, epic, sprint, phase),
-  manage sprints or Waterfall phases, epics and automation rules, depending on what
+  project. In a project it can change the project's name, description and
+  start/end dates (owner or project manager), create and update tasks (deadline,
+  assignee, epic, sprint, phase), manage sprints or Waterfall phases, epics and automation rules, depending on what
   the workspace and project use. Deleting always shows a card where you confirm.
   Always within the user's own permissions; it says plainly when something could
   not be done and why. Conversations can be renamed and deleted.
