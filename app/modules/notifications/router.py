@@ -12,7 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.pagination import PageParams, page_params
+from app.core.pagination import MAX_PAGE_SIZE
 from app.database import get_db
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -23,25 +23,20 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 @router.get("")
 async def list_notifications(
-    limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    db: AsyncSession = Depends(get_db, scope="function"),
-    current_user: User = Depends(get_current_active_user),
-):
-    return await notif_svc.get_for_user(db, current_user.id, limit=limit, offset=offset)
-
-
-@router.get("/page")
-async def page_notifications(
-    page: PageParams = Depends(page_params),
+    limit: int = Query(20, ge=1, le=MAX_PAGE_SIZE),
+    cursor: str | None = Query(
+        None, max_length=200, description="next_cursor of the page before"
+    ),
     unread_only: bool = Query(False),
     entity_type: str | None = Query(None, max_length=50),
     current_user: User = Depends(get_current_active_user),
 ):
-    """A page of the user's notifications, newest first: {items, total, counts}.
-    total counts every page under the filter; counts is per entity_type."""
-    return await notif_svc.page_for_user(
-        current_user.id, page.limit, page.offset, unread_only, entity_type
+    """The user's notifications, newest first, a page at a time:
+    {items, next_cursor, total, counts}. Paged by cursor, not offset, so new
+    notifications arriving meanwhile do not shift the next page. total counts
+    every page under the filter; counts is per entity_type."""
+    return await notif_svc.list_for_user(
+        current_user.id, limit, cursor, unread_only, entity_type
     )
 
 

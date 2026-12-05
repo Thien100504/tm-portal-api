@@ -56,43 +56,32 @@ async def delete_for_project(project_id: uuid.UUID) -> None:
 # ── Query helpers (proxy to notification service HTTP API) ─────────
 
 
-async def get_for_user(
-    db,  # kept for interface compatibility, not used
+async def list_for_user(
     user_id: uuid.UUID,
-    limit: int = 50,
-    offset: int = 0,
-) -> list[dict]:
-    try:
-        async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:
-            resp = await client.get(
-                f"{_BASE}/notifications",
-                params={"user_id": str(user_id), "limit": limit, "offset": offset},
-            )
-            resp.raise_for_status()
-            return resp.json()
-    except Exception as exc:
-        logger.warning("Notification service query failed: %s", exc)
-        raise HTTPException(status_code=503, detail="server.notification_unavailable")
-
-
-async def page_for_user(
-    user_id: uuid.UUID,
-    limit: int,
-    offset: int,
+    limit: int = 20,
+    cursor: str | None = None,
     unread_only: bool = False,
     entity_type: str | None = None,
 ) -> dict:
-    """A page of the user's notifications: {items, total, counts}."""
-    params: dict = {"user_id": str(user_id), "limit": limit, "offset": offset}
+    """A page of the user's notifications, newest first:
+    {items, next_cursor, total, counts}. Pass next_cursor back for the next page."""
+    params: dict = {"user_id": str(user_id), "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
     if unread_only:
         params["unread_only"] = "true"
     if entity_type:
         params["entity_type"] = entity_type
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:
-            resp = await client.get(f"{_BASE}/notifications/page", params=params)
+            resp = await client.get(f"{_BASE}/notifications", params=params)
+            if resp.status_code == 422:
+                # a cursor the service cannot read (tampered, or made up)
+                raise HTTPException(status_code=422, detail="validation.error")
             resp.raise_for_status()
             return resp.json()
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.warning("Notification service query failed: %s", exc)
         raise HTTPException(status_code=503, detail="server.notification_unavailable")

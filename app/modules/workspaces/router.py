@@ -137,27 +137,15 @@ async def delete_workspace(
     return await workspace_manager.delete_workspace(db, workspace_id, current_user)
 
 
-@router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
+@router.get("/{workspace_id}/members", response_model=Page[WorkspaceMemberResponse])
 async def get_workspace_members(
-    workspace_id: UUID,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    current_user: User = Depends(get_current_active_user),
-):
-    """List the workspace members."""
-    return await workspace_manager.get_workspace_members(db, workspace_id, current_user)
-
-
-@router.get(
-    "/{workspace_id}/members/page", response_model=Page[WorkspaceMemberResponse]
-)
-async def get_workspace_members_page(
     workspace_id: UUID,
     q: str | None = Query(None, max_length=100),
     page: PageParams = Depends(page_params),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """A page of the workspace members by name; q matches name or email."""
+    """The workspace members by name, a page at a time; q matches name or email."""
     items, total = await workspace_manager.members_page(
         db, workspace_id, current_user, q, page.limit, page.offset
     )

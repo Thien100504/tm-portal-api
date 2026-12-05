@@ -33,20 +33,8 @@ from app.modules.rbac.manager import rbac_manager
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-@router.get("", response_model=list[ProjectResponse])
+@router.get("", response_model=ProjectPage)
 async def get_projects(
-    workspace_id: uuid.UUID | None = None,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    current_user: User = Depends(get_current_active_user),
-):
-    """List the projects the user owns or is a member of."""
-    return await project_manager.get_projects_for_user(
-        db, current_user.id, workspace_id
-    )
-
-
-@router.get("/page", response_model=ProjectPage)
-async def get_projects_page(
     workspace_id: uuid.UUID | None = None,
     status_filter: Literal["all", "active", "archived"] = Query("all", alias="status"),
     q: str | None = Query(None, max_length=100),
@@ -54,8 +42,9 @@ async def get_projects_page(
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """A page of the projects the user can see, newest first; q matches the
-    name (accents optional). Also counts the active and archived ones."""
+    """The projects the user can see (owns, is a member of, or through their
+    workspace), a page at a time, newest first. q matches the name (accents
+    optional); active_count / archived_count count both tabs under q."""
     return await project_manager.page_for_user(
         db, current_user.id, workspace_id, status_filter, q, page.limit, page.offset
     )
@@ -265,26 +254,15 @@ async def unarchive_project(
     )
 
 
-@router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
+@router.get("/{project_id}/members", response_model=Page[ProjectMemberResponse])
 async def get_members(
-    project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    current_user: User = Depends(get_current_active_user),
-):
-    """List the project members."""
-    await get_project_access(project_id, db, current_user)
-    return await project_manager.get_all_members(db, project_id)
-
-
-@router.get("/{project_id}/members/page", response_model=Page[ProjectMemberResponse])
-async def get_members_page(
     project_id: uuid.UUID,
     q: str | None = Query(None, max_length=100),
     page: PageParams = Depends(page_params),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """A page of the project members by name; q matches name or email."""
+    """The project members by name, a page at a time; q matches name or email."""
     await get_project_access(project_id, db, current_user)
     items, total = await project_manager.members_page(
         db, project_id, q, page.limit, page.offset
