@@ -135,15 +135,42 @@ async def test_archive_and_unarchive(route, status):
     project = _project(status="active" if status == "archived" else "archived")
     pm = AsyncMock(return_value=project)
     update = AsyncMock(return_value=project)
+    db = MagicMock()
+    db.get = AsyncMock(return_value=SimpleNamespace(archived_at=None))
     with (
         patch.object(projects_router, "get_project_pm_access", pm),
         patch.object(projects_router.project_manager, "update", update),
     ):
         await getattr(projects_router, route)(
-            project.id, db=MagicMock(), current_user=MagicMock()
+            project.id, db=db, current_user=MagicMock()
         )
     assert pm.await_args.kwargs == {"allow_archived": True}
-    assert update.await_args.kwargs["obj_in"] == {"status": status}
+    expected = {"status": status}
+    if status == "active":  # no longer counted as archived with its workspace
+        expected["archived_with_workspace"] = False
+    assert update.await_args.kwargs["obj_in"] == expected
+
+
+@pytest.mark.asyncio
+async def test_a_project_of_an_archived_workspace_is_not_restored_alone():
+    project = _project(status="archived")
+    update = AsyncMock()
+    db = MagicMock()
+    db.get = AsyncMock(
+        return_value=SimpleNamespace(archived_at=datetime(2026, 12, 1, tzinfo=UTC))
+    )
+    with (
+        patch.object(
+            projects_router, "get_project_pm_access", AsyncMock(return_value=project)
+        ),
+        patch.object(projects_router.project_manager, "update", update),
+        pytest.raises(HTTPException) as exc,
+    ):
+        await projects_router.unarchive_project(
+            project.id, db=db, current_user=MagicMock()
+        )
+    assert _err(exc) == (409, "workspace.archived")
+    update.assert_not_awaited()
 
 
 # ── trash ─────────────────────────────────────────────────────────────

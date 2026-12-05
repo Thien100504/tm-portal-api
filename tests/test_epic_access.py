@@ -2,6 +2,7 @@
 
 import importlib
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -82,8 +83,34 @@ async def test_workspace_admin_soft_deletes_an_epic():
         ),
         patch.object(epic_manager, "soft_delete", new=AsyncMock()) as delete,
     ):
-        await epics_router.delete_epic(epic.id, MagicMock(), me)
+        await epics_router.delete_epic(epic.id, _db_with_workspace(None), me)
     delete.assert_awaited_once_with(delete.await_args.args[0], epic, me.id)
+
+
+def _db_with_workspace(archived_at):
+    db = MagicMock()
+    db.get = AsyncMock(return_value=SimpleNamespace(archived_at=archived_at))
+    return db
+
+
+@pytest.mark.asyncio
+async def test_workspace_epics_cannot_change_in_an_archived_workspace():
+    epic = _epic()
+    with (
+        patch.object(epic_manager, "get", new=AsyncMock(return_value=epic)),
+        patch.object(
+            epics_router.rbac_manager,
+            "_check_workspace_admin_access",
+            new=AsyncMock(return_value=True),
+        ),
+        patch.object(epic_manager, "soft_delete", new=AsyncMock()) as delete,
+        pytest.raises(HTTPException) as exc,
+    ):
+        await epics_router.delete_epic(
+            epic.id, _db_with_workspace(datetime(2026, 12, 1, tzinfo=UTC)), _user()
+        )
+    assert (exc.value.status_code, exc.value.detail) == (409, "workspace.archived")
+    delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio

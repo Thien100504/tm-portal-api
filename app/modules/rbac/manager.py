@@ -227,6 +227,11 @@ class RBACManager:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="rbac.admin_required"
             )
+        if workspace_id:
+            # imported here: the workspace module imports this one
+            from app.modules.workspaces.lifecycle import ensure_workspace_id_active
+
+            await ensure_workspace_id_active(db, workspace_id)
 
     async def get_roles(
         self, db: AsyncSession, scope: str, workspace_id: uuid.UUID | None = None

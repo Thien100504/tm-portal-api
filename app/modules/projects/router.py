@@ -13,6 +13,7 @@ from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
 from app.models.project import Project
 from app.modules.notifications import service as notification_service
+from app.modules.workspaces.lifecycle import ensure_workspace_id_active
 from app.modules.projects.manager import TRASH_DAYS, project_manager
 from app.modules.projects.schemas import (
     ProjectCreate,
@@ -88,6 +89,7 @@ async def create_project(
         db, project_in.workspace_id, current_user.id
     ):
         raise HTTPException(status_code=403, detail="project.workspace_forbidden")
+    await ensure_workspace_id_active(db, project_in.workspace_id)
     await _check_methodology(db, project_in.workspace_id, project_in.methodology)
     return await project_manager.create_project_with_owner(
         db, project_in, current_user.id
@@ -234,7 +236,13 @@ async def unarchive_project(
     project = await get_project_pm_access(
         project_id, db, current_user, allow_archived=True
     )
-    return await project_manager.update(db, db_obj=project, obj_in={"status": "active"})
+    # its workspace is archived: restore the workspace instead
+    await ensure_workspace_id_active(db, project.workspace_id)
+    return await project_manager.update(
+        db,
+        db_obj=project,
+        obj_in={"status": "active", "archived_with_workspace": False},
+    )
 
 
 @router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])

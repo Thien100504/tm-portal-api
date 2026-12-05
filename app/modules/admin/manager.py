@@ -11,6 +11,7 @@ from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
+from app.modules.admin import audit
 from app.modules.auth.security import get_password_hash
 
 
@@ -26,6 +27,7 @@ class AdminManager:
         user_id: uuid.UUID,
         role: str,
         actor_id: uuid.UUID | None = None,
+        actor: User | None = None,
     ) -> User:
         user = await db.get(User, user_id)
         if not user:
@@ -40,6 +42,17 @@ class AdminManager:
                 detail="admin.cannot_modify_self",
             )
 
+        if actor is not None and user.system_role != role:
+            audit.record(
+                db,
+                actor,
+                "user.role",
+                "user",
+                user.id,
+                user.email,
+                before=user.system_role,
+                after=role,
+            )
         user.system_role = role
         await db.commit()
         await db.refresh(user)
@@ -51,6 +64,7 @@ class AdminManager:
         user_id: uuid.UUID,
         is_active: bool,
         actor_id: uuid.UUID | None = None,
+        actor: User | None = None,
     ) -> User:
         user = await db.get(User, user_id)
         if not user:
@@ -64,6 +78,16 @@ class AdminManager:
                 detail="admin.cannot_modify_self",
             )
 
+        if actor is not None and user.is_active != is_active:
+            audit.record(
+                db,
+                actor,
+                "user.status",
+                "user",
+                user.id,
+                user.email,
+                after="active" if is_active else "blocked",
+            )
         user.is_active = is_active
         await db.commit()
         await db.refresh(user)
@@ -111,7 +135,12 @@ class AdminManager:
         # Members count
         m_counts_stmt = (
             select(WorkspaceMember.workspace_id, func.count(WorkspaceMember.user_id))
-            .where(WorkspaceMember.workspace_id.in_(ws_ids))
+            .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+            .where(
+                WorkspaceMember.workspace_id.in_(ws_ids),
+                WorkspaceMember.is_deleted.is_(False),
+                WorkspaceMember.user_id != Workspace.owner_id,
+            )
             .group_by(WorkspaceMember.workspace_id)
         )
         m_counts: dict[uuid.UUID, int] = {
@@ -132,7 +161,9 @@ class AdminManager:
                     "owner_email": owner_email,
                     "projects_count": p_counts.get(w.id, 0),
                     "tasks_count": t_counts.get(w.id, 0),
-                    "members_count": m_counts.get(w.id, 0),
+                    "members_count": m_counts.get(w.id, 0) + 1,
+                    "owner_id": w.owner_id,
+                    "archived_at": w.archived_at,
                     "created_at": w.created_at,
                 }
             )
@@ -145,6 +176,7 @@ class AdminManager:
         user_id: uuid.UUID,
         full_name: str | None = None,
         email: str | None = None,
+        actor: User | None = None,
     ) -> User:
         user = await db.get(User, user_id)
         if not user:
@@ -164,6 +196,17 @@ class AdminManager:
                     status_code=status.HTTP_409_CONFLICT, detail="admin.email_exists"
                 )
             user.email = email
+        if actor is not None:
+            audit.record(
+                db,
+                actor,
+                "user.profile",
+                "user",
+                user.id,
+                user.email,
+                full_name=full_name,
+                email=email,
+            )
         try:
             await db.commit()
         except IntegrityError:
@@ -175,7 +218,11 @@ class AdminManager:
         return user
 
     async def reset_user_password(
-        self, db: AsyncSession, user_id: uuid.UUID, new_password: str
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        new_password: str,
+        actor: User | None = None,
     ) -> User:
         user = await db.get(User, user_id)
         if not user:
@@ -186,6 +233,8 @@ class AdminManager:
         user.password_hash = get_password_hash(new_password)
         # an admin reset signs out the account's sessions, like a reset by email
         user.password_changed_at = datetime.now(UTC)
+        if actor is not None:  # never the password itself
+            audit.record(db, actor, "user.password_reset", "user", user.id, user.email)
         await db.commit()
         await db.refresh(user)
         return user

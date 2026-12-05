@@ -1,0 +1,353 @@
+"""Workspace archive / restore, handing over, leaving, and the system admin's
+workspace and project actions with their audit log, against a real Postgres.
+
+Runs only when TEST_PG_URL points to an empty, throwaway database (its tables
+are created and dropped here), like tests/test_user_search_pg.py.
+"""
+
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.models.audit import AdminAuditLog
+from app.models.base import Base
+from app.models.project import Project, ProjectMember
+from app.models.rbac import Role
+from app.models.task import Task
+from app.models.user import User
+from app.models.workspace import Workspace, WorkspaceMember
+from app.modules.admin import router as admin_router
+from app.modules.admin import system
+from app.modules.workspaces import lifecycle
+from app.modules.workspaces.manager import workspace_manager
+
+URL = os.environ.get("TEST_PG_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_PG_URL not set")
+
+
+@pytest_asyncio.fixture
+async def db():
+    engine = create_async_engine(URL)
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS unaccent")
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        yield session
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
+
+
+def _user(db, name, **kw):
+    user = User(
+        id=uuid.uuid4(),
+        email=f"{name.lower()}-{uuid.uuid4().hex[:6]}@example.com",
+        full_name=name,
+        system_role=kw.pop("system_role", "user"),
+        is_active=kw.pop("is_active", True),
+        **kw,
+    )
+    db.add(user)
+    return user
+
+
+async def _team(db, owner, *members, name="Team"):
+    ws = Workspace(name=name, type="team", owner_id=owner.id, settings={})
+    db.add(ws)
+    await db.flush()
+    db.add_all(WorkspaceMember(workspace_id=ws.id, user_id=m.id) for m in members)
+    await db.flush()
+    return ws
+
+
+def _project(db, ws, owner, name="Shop", **kw):
+    project = Project(name=name, workspace_id=ws.id, owner_id=owner.id, **kw)
+    db.add(project)
+    return project
+
+
+async def _status(db, project):
+    await db.refresh(project)
+    return project.status, project.archived_with_workspace
+
+
+# ── archive / restore ─────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_archiving_a_workspace_archives_its_projects_and_restores_only_those(db):
+    owner = _user(db, "Owner")
+    await db.flush()
+    ws = await _team(db, owner)
+    live = _project(db, ws, owner, "Live")
+    archived_alone = _project(db, ws, owner, "Old", status="archived")
+    await db.commit()
+
+    await lifecycle.archive_workspace(db, ws)
+    assert ws.archived_at is not None
+    assert await _status(db, live) == ("archived", True)
+    assert await _status(db, archived_alone) == ("archived", False)
+
+    # view only: no new project, no second archive
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.ensure_workspace_id_active(db, ws.id)
+    assert exc.value.detail == "workspace.archived"
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.archive_workspace(db, ws)
+    assert exc.value.detail == "workspace.already_archived"
+
+    await lifecycle.unarchive_workspace(db, ws)
+    assert ws.archived_at is None
+    assert await _status(db, live) == ("active", False)
+    # archived on its own: stays archived
+    assert await _status(db, archived_alone) == ("archived", False)
+
+
+@pytest.mark.asyncio
+async def test_the_last_personal_workspace_is_kept(db):
+    me = _user(db, "Me")
+    await db.flush()
+    mine = Workspace(name="Mine", type="personal", owner_id=me.id, settings={})
+    db.add(mine)
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.archive_workspace(db, mine)
+    assert exc.value.detail == "workspace.last_personal"
+
+    # with a second one, either can be archived; the archived one does not
+    # count as "kept", so the other can no longer be deleted
+    second = Workspace(name="Second", type="personal", owner_id=me.id, settings={})
+    db.add(second)
+    await db.commit()
+    await lifecycle.archive_workspace(db, mine)
+    with pytest.raises(HTTPException) as exc:
+        await workspace_manager.ensure_deletable(db, second)
+    assert exc.value.detail == "workspace.last_personal"
+    # the archived one can be deleted (it is not the one kept)
+    await workspace_manager.ensure_deletable(db, mine)
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_with_projects_cannot_be_deleted(db):
+    owner = _user(db, "Owner")
+    await db.flush()
+    ws = await _team(db, owner)
+    _project(db, ws, owner)
+    await db.commit()
+    with pytest.raises(HTTPException) as exc:
+        await workspace_manager.ensure_deletable(db, ws)
+    assert exc.value.detail == "workspace.not_empty"
+
+
+# ── handing over ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_transfer_to_a_member_keeps_the_old_owner_as_workspace_admin(db):
+    owner, lan, outsider = _user(db, "Owner"), _user(db, "Lan"), _user(db, "Out")
+    await db.flush()
+    admin_role = Role(name="Workspace Admin", scope="workspace", is_system_default=True)
+    db.add(admin_role)
+    ws = await _team(db, owner, lan)
+    await db.commit()
+
+    for target, detail in [
+        (outsider.id, "workspace.new_owner_not_member"),
+        (owner.id, "workspace.already_owner"),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            await lifecycle.transfer_ownership(db, ws, target)
+        assert exc.value.detail == detail
+
+    await lifecycle.transfer_ownership(db, ws, lan.id)
+    assert ws.owner_id == lan.id
+    rows = {
+        m.user_id: m
+        for m in await db.scalars(
+            select(WorkspaceMember).where(WorkspaceMember.workspace_id == ws.id)
+        )
+    }
+    assert rows[owner.id].role_id == admin_role.id and not rows[owner.id].is_deleted
+    # an owner is never listed as a member as well
+    assert rows[lan.id].is_deleted
+
+    # both still see it, with the right role, and it counts 2 people
+    mine = {s["id"]: s for s in await workspace_manager.summaries(db, lan)}
+    theirs = {s["id"]: s for s in await workspace_manager.summaries(db, owner)}
+    assert mine[ws.id]["my_role"] == "owner"
+    assert theirs[ws.id]["my_role"] == "Workspace Admin"
+    assert mine[ws.id]["members_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_personal_workspace_cannot_be_handed_over(db):
+    me, friend = _user(db, "Me"), _user(db, "Friend")
+    await db.flush()
+    mine = Workspace(name="Mine", type="personal", owner_id=me.id, settings={})
+    db.add(mine)
+    await db.flush()
+    db.add(WorkspaceMember(workspace_id=mine.id, user_id=friend.id))
+    await db.commit()
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.transfer_ownership(db, mine, friend.id)
+    assert exc.value.detail == "workspace.personal_not_transferable"
+
+
+# ── leaving ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_leaving_ends_the_membership_and_project_places(db):
+    owner, lan, binh = _user(db, "Owner"), _user(db, "Lan"), _user(db, "Binh")
+    await db.flush()
+    ws = await _team(db, owner, lan, binh)
+    shop = _project(db, ws, owner)
+    blog = _project(db, ws, binh, "Blog")
+    await db.flush()
+    db.add_all(
+        [
+            ProjectMember(project_id=shop.id, user_id=lan.id, project_role="member"),
+            ProjectMember(project_id=shop.id, user_id=binh.id, project_role="member"),
+        ]
+    )
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.leave_workspace(db, ws, owner)
+    assert exc.value.detail == "workspace.owner_cannot_leave"
+    # Binh owns Blog: hands it over first
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.leave_workspace(db, ws, binh)
+    assert exc.value.detail == "workspace.leave_owns_projects"
+    assert blog.owner_id == binh.id
+
+    await lifecycle.leave_workspace(db, ws, lan)
+    member = await db.scalar(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == ws.id, WorkspaceMember.user_id == lan.id
+        )
+    )
+    place = await db.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == shop.id, ProjectMember.user_id == lan.id
+        )
+    )
+    assert member.is_deleted and place.is_deleted
+    assert ws.id not in {w.id for w in await workspace_manager.list_workspaces(db, lan)}
+    with pytest.raises(HTTPException) as exc:
+        await lifecycle.leave_workspace(db, ws, lan)
+    assert exc.value.detail == "workspace.not_member"
+
+
+# ── system admin ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_admin_actions_are_logged_with_the_change(db):
+    admin = _user(db, "Admin", system_role="admin")
+    owner, lan = _user(db, "Owner"), _user(db, "Lan")
+    await db.flush()
+    ws = await _team(db, owner, lan)
+    shop = _project(db, ws, owner)
+    await db.commit()
+
+    await admin_router.archive_workspace(ws.id, db=db, current_user=admin)
+    assert await _status(db, shop) == ("archived", True)
+    # a project of an archived workspace comes back with the workspace only
+    with pytest.raises(HTTPException) as exc:
+        await admin_router.unarchive_project(shop.id, db=db, current_user=admin)
+    assert exc.value.detail == "workspace.archived"
+    row = await admin_router.unarchive_workspace(ws.id, db=db, current_user=admin)
+    assert row["archived_at"] is None and row["members_count"] == 2
+
+    await admin_router.archive_project(shop.id, db=db, current_user=admin)
+    assert await _status(db, shop) == ("archived", False)
+
+    # refused before anything is written: no entry
+    with pytest.raises(HTTPException):
+        await admin_router.delete_workspace(ws.id, db=db, current_user=admin)
+
+    entries = (
+        await db.scalars(select(AdminAuditLog).order_by(AdminAuditLog.created_at))
+    ).all()
+    assert [(e.action, e.target_label, e.actor_email) for e in entries] == [
+        ("workspace.archive", "Team", admin.email),
+        ("workspace.unarchive", "Team", admin.email),
+        ("project.archive", "Shop", admin.email),
+    ]
+    page = await admin_router.audit_logs(
+        action="project.archive", limit=50, offset=0, db=db
+    )
+    assert page["total"] == 1 and page["items"][0].target_id == shop.id
+
+
+@pytest.mark.asyncio
+async def test_admin_transfer_and_delete(db):
+    admin = _user(db, "Admin", system_role="admin")
+    owner, lan = _user(db, "Owner"), _user(db, "Lan")
+    await db.flush()
+    ws = await _team(db, owner, lan)
+    await db.commit()
+
+    body = admin_router.AdminWorkspaceTransfer(user_id=lan.id)
+    row = await admin_router.transfer_workspace(ws.id, body, db=db, current_user=admin)
+    assert row["owner_email"] == lan.email
+    entry = await db.scalar(
+        select(AdminAuditLog).where(AdminAuditLog.action == "workspace.transfer")
+    )
+    assert entry.details == {"before": owner.email, "after": lan.email}
+
+    detail = await system.workspace_detail(db, ws.id)
+    assert detail["owner"]["email"] == lan.email
+    assert [m["email"] for m in detail["members"]] == [owner.email]
+
+    await admin_router.delete_workspace(ws.id, db=db, current_user=admin)
+    assert await db.get(Workspace, ws.id) is None
+    assert await db.scalar(
+        select(AdminAuditLog).where(AdminAuditLog.action == "workspace.delete")
+    )
+
+
+@pytest.mark.asyncio
+async def test_overview_counts(db):
+    now = datetime.now(UTC)
+    _user(db, "Admin", system_role="admin", last_login_at=now)
+    owner = _user(db, "Owner", last_login_at=now - timedelta(days=30))
+    _user(db, "Blocked", is_active=False)
+    await db.flush()
+    ws = await _team(db, owner)
+    shop = _project(db, ws, owner)
+    _project(db, ws, owner, "Old", status="archived")
+    await db.flush()
+    db.add_all(
+        [
+            Task(title="a", project_id=shop.id, status="done"),
+            Task(title="b", project_id=shop.id, deadline=now - timedelta(days=1)),
+            Task(title="c", project_id=shop.id, is_deleted=True),
+        ]
+    )
+    await db.commit()
+
+    data = await system.overview(db)
+    assert data["users"] == {
+        "total": 3,
+        "active": 2,
+        "blocked": 1,
+        "admins": 1,
+        "new_7d": 3,
+        "active_7d": 1,
+    }
+    assert data["workspaces"] == {"total": 1, "team": 1, "personal": 0, "archived": 0}
+    assert data["projects"] == {"total": 2, "archived": 1}
+    assert data["tasks"] == {"total": 2, "done": 1, "overdue": 1, "created_7d": 2}
+
+    projects = {p["name"]: p for p in await system.list_projects(db)}
+    assert (projects["Shop"]["tasks_done"], projects["Shop"]["tasks_count"]) == (1, 2)
+    assert projects["Old"]["status"] == "archived"
