@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import Page, PageParams, page_params
 from app.database import get_db
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -144,6 +145,23 @@ async def get_workspace_members(
 ):
     """List the workspace members."""
     return await workspace_manager.get_workspace_members(db, workspace_id, current_user)
+
+
+@router.get(
+    "/{workspace_id}/members/page", response_model=Page[WorkspaceMemberResponse]
+)
+async def get_workspace_members_page(
+    workspace_id: UUID,
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """A page of the workspace members by name; q matches name or email."""
+    items, total = await workspace_manager.members_page(
+        db, workspace_id, current_user, q, page.limit, page.offset
+    )
+    return {"items": items, "total": total}
 
 
 @router.get(

@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.text_search import contains_text, escape_like
 from app.models.project import Project, ProjectMember
 from app.models.rbac import Role
 from app.models.user import User
@@ -457,6 +458,52 @@ class WorkspaceManager:
 
         res = await db.execute(stmt)
         return list(res.scalars().all())
+
+    async def members_page(
+        self,
+        db: AsyncSession,
+        workspace_id: UUID,
+        current_user: User,
+        q: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[WorkspaceMember], int]:
+        """A page of the workspace members by name; q matches name or email."""
+        await self.get_workspace(db, workspace_id, current_user)
+        conds = [
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.is_deleted.is_(False),
+        ]
+        if q and q.strip():
+            text = q.strip()
+            conds.append(
+                or_(
+                    contains_text(User.full_name, text),
+                    User.email.ilike(f"%{escape_like(text)}%", escape="\\"),
+                )
+            )
+        total = (
+            await db.scalar(
+                select(func.count(WorkspaceMember.user_id))
+                .join(User, User.id == WorkspaceMember.user_id)
+                .where(*conds)
+            )
+            or 0
+        )
+        rows = await db.execute(
+            select(WorkspaceMember)
+            .join(User, User.id == WorkspaceMember.user_id)
+            .where(*conds)
+            .options(
+                selectinload(WorkspaceMember.user),
+                selectinload(WorkspaceMember.role).selectinload(Role.permissions),
+            )
+            .order_by(User.full_name, User.id)
+            .limit(limit)
+            .offset(offset)
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.scalars().all()), total
 
     async def get_workspace_invitations(
         self, db: AsyncSession, workspace_id: UUID, current_user: User

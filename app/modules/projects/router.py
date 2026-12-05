@@ -1,8 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import Page, PageParams, page_params
 from app.database import get_db
 from app.events.project_events import project_events
 from app.models.user import User
@@ -16,6 +19,7 @@ from app.modules.notifications import service as notification_service
 from app.modules.workspaces.lifecycle import ensure_workspace_id_active
 from app.modules.projects.manager import TRASH_DAYS, project_manager
 from app.modules.projects.schemas import (
+    ProjectPage,
     ProjectCreate,
     ProjectMemberCreate,
     ProjectMemberResponse,
@@ -38,6 +42,22 @@ async def get_projects(
     """List the projects the user owns or is a member of."""
     return await project_manager.get_projects_for_user(
         db, current_user.id, workspace_id
+    )
+
+
+@router.get("/page", response_model=ProjectPage)
+async def get_projects_page(
+    workspace_id: uuid.UUID | None = None,
+    status_filter: Literal["all", "active", "archived"] = Query("all", alias="status"),
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """A page of the projects the user can see, newest first; q matches the
+    name (accents optional). Also counts the active and archived ones."""
+    return await project_manager.page_for_user(
+        db, current_user.id, workspace_id, status_filter, q, page.limit, page.offset
     )
 
 
@@ -254,6 +274,22 @@ async def get_members(
     """List the project members."""
     await get_project_access(project_id, db, current_user)
     return await project_manager.get_all_members(db, project_id)
+
+
+@router.get("/{project_id}/members/page", response_model=Page[ProjectMemberResponse])
+async def get_members_page(
+    project_id: uuid.UUID,
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """A page of the project members by name; q matches name or email."""
+    await get_project_access(project_id, db, current_user)
+    items, total = await project_manager.members_page(
+        db, project_id, q, page.limit, page.offset
+    )
+    return {"items": items, "total": total}
 
 
 @router.post("/{project_id}/members", response_model=ProjectMemberResponse)

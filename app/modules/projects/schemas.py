@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
+from app.core.pagination import Page
 from pydantic import BaseModel, ConfigDict, Field
 
 # kanban: a board; scrum: sprints; waterfall: phases run one after another
@@ -98,3 +99,10 @@ class TrashedProjectResponse(BaseModel):
     deleted_at: datetime
     purge_at: datetime
     deleted_by_name: str | None = None
+
+
+class ProjectPage(Page[ProjectResponse]):
+    """A page of projects, plus how many match in each tab."""
+
+    active_count: int
+    archived_count: int

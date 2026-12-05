@@ -12,6 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import PageParams, page_params
 from app.database import get_db
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -28,6 +29,20 @@ async def list_notifications(
     current_user: User = Depends(get_current_active_user),
 ):
     return await notif_svc.get_for_user(db, current_user.id, limit=limit, offset=offset)
+
+
+@router.get("/page")
+async def page_notifications(
+    page: PageParams = Depends(page_params),
+    unread_only: bool = Query(False),
+    entity_type: str | None = Query(None, max_length=50),
+    current_user: User = Depends(get_current_active_user),
+):
+    """A page of the user's notifications, newest first: {items, total, counts}.
+    total counts every page under the filter; counts is per entity_type."""
+    return await notif_svc.page_for_user(
+        current_user.id, page.limit, page.offset, unread_only, entity_type
+    )
 
 
 @router.get("/unread-count")

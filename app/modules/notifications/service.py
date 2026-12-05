@@ -75,6 +75,29 @@ async def get_for_user(
         raise HTTPException(status_code=503, detail="server.notification_unavailable")
 
 
+async def page_for_user(
+    user_id: uuid.UUID,
+    limit: int,
+    offset: int,
+    unread_only: bool = False,
+    entity_type: str | None = None,
+) -> dict:
+    """A page of the user's notifications: {items, total, counts}."""
+    params: dict = {"user_id": str(user_id), "limit": limit, "offset": offset}
+    if unread_only:
+        params["unread_only"] = "true"
+    if entity_type:
+        params["entity_type"] = entity_type
+    try:
+        async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:
+            resp = await client.get(f"{_BASE}/notifications/page", params=params)
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as exc:
+        logger.warning("Notification service query failed: %s", exc)
+        raise HTTPException(status_code=503, detail="server.notification_unavailable")
+
+
 async def get_unread_count(db, user_id: uuid.UUID) -> int:
     try:
         async with httpx.AsyncClient(timeout=5.0, headers=_HEADERS) as client:

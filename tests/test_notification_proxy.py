@@ -125,3 +125,39 @@ async def test_task_notifications_have_distinct_dedup_fields():
         )
     assert a["event"] == "notification.task.assigned"
     assert a["task_id"] and a["task_id"] != b["task_id"]
+
+
+@pytest.mark.asyncio
+async def test_page_passes_the_filters_and_returns_the_page():
+    calls = []
+
+    class Recording(_client(200, {"items": [], "total": 41, "counts": {"task": 41}})):
+        async def get(self, url, **kwargs):
+            calls.append((url, kwargs.get("params")))
+            return await super().get(url, **kwargs)
+
+    uid = uuid.uuid4()
+    with patch.object(notif_svc.httpx, "AsyncClient", Recording):
+        page = await notif_svc.page_for_user(
+            uid, 20, 40, unread_only=True, entity_type="task"
+        )
+        assert page["total"] == 41
+        await notif_svc.page_for_user(uid, 20, 0)
+    assert calls[0][0].endswith("/notifications/page")
+    assert calls[0][1] == {
+        "user_id": str(uid),
+        "limit": 20,
+        "offset": 40,
+        "unread_only": "true",
+        "entity_type": "task",
+    }
+    # no filter: only the page is sent
+    assert calls[1][1] == {"user_id": str(uid), "limit": 20, "offset": 0}
+
+
+@pytest.mark.asyncio
+async def test_page_maps_a_down_service_to_503():
+    with patch.object(notif_svc.httpx, "AsyncClient", _client(500)):
+        with pytest.raises(HTTPException) as exc:
+            await notif_svc.page_for_user(uuid.uuid4(), 20, 0)
+    assert exc.value.status_code == 503

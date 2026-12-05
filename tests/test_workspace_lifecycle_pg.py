@@ -405,3 +405,70 @@ async def test_admin_lists_are_paged_searched_and_filtered(db):
     assert n == 2 and len(items) == 1
     items, n = await system.list_projects(db, status_filter="active")
     assert n == 3
+
+
+@pytest.mark.asyncio
+async def test_project_and_member_pages(db):
+    from app.modules.projects.manager import project_manager
+
+    owner = _user(db, "Owner")
+    people = [
+        _user(db, n)
+        for n in ("Nguyễn An", "Trần Bình", "Lê Châu", "Phạm Dũng", "Võ Giang")
+    ]
+    outsider = _user(db, "Outsider")
+    await db.flush()
+    ws = await _team(db, owner, *people)
+    other = await _team(db, outsider, name="Other")
+    for i in range(7):
+        _project(
+            db,
+            ws,
+            owner,
+            f"Dự án {i}",
+            status="archived" if i < 2 else "active",
+            # one transaction gives every row the same now(): order them by hand
+            created_at=datetime.now(UTC) - timedelta(minutes=10 - i),
+        )
+    _project(db, other, outsider, "Not mine")
+    await db.flush()
+    shop = (await db.scalars(select(Project).where(Project.name == "Dự án 6"))).one()
+    db.add_all(ProjectMember(project_id=shop.id, user_id=p.id) for p in people)
+    await db.commit()
+
+    # projects: only the ones the user can see, a page at a time, tab counts
+    page = await project_manager.page_for_user(
+        db, people[0].id, ws.id, "active", None, 3, 0
+    )
+    assert page["total"] == 5 and len(page["items"]) == 3
+    assert (page["active_count"], page["archived_count"]) == (5, 2)
+    assert [p.name for p in page["items"]] == ["Dự án 6", "Dự án 5", "Dự án 4"]
+    nxt = await project_manager.page_for_user(
+        db, people[0].id, ws.id, "active", None, 3, 3
+    )
+    assert [p.name for p in nxt["items"]] == ["Dự án 3", "Dự án 2"]
+    found = await project_manager.page_for_user(
+        db, people[0].id, None, "all", "du an 6", 20, 0
+    )
+    assert found["total"] == 1 and found["items"][0].member_count == 5
+    assert (
+        await project_manager.page_for_user(db, outsider.id, ws.id, "all", None, 20, 0)
+    )["total"] == 0
+
+    # members of the project and of the workspace: by name, searched
+    members, total = await project_manager.members_page(db, shop.id, None, 2, 0)
+    assert total == 5 and [m.user.full_name for m in members] == [
+        "Lê Châu",
+        "Nguyễn An",
+    ]
+    members, total = await project_manager.members_page(db, shop.id, "tran", 20, 0)
+    assert total == 1 and members[0].user.full_name == "Trần Bình"
+    members, total = await workspace_manager.members_page(db, ws.id, owner, None, 2, 2)
+    assert total == 5 and [m.user.full_name for m in members] == [
+        "Phạm Dũng",
+        "Trần Bình",
+    ]
+    members, total = await workspace_manager.members_page(
+        db, ws.id, owner, "giang", 20, 0
+    )
+    assert total == 1
