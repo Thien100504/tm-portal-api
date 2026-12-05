@@ -5,9 +5,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.text_search import contains_text, escape_like
 from app.models.project import Project
 from app.models.rbac import Role
 from app.models.task import Task
@@ -163,32 +164,66 @@ def _person(user: User, role: str) -> dict:
     }
 
 
-async def list_projects(db: AsyncSession) -> list[dict]:
-    rows = (
-        await db.execute(
-            select(Project, Workspace, User)
-            .outerjoin(Workspace, Workspace.id == Project.workspace_id)
-            .outerjoin(User, User.id == Project.owner_id)
-            .where(Project.is_deleted.is_(False))
-            .order_by(Project.created_at.desc())
+async def list_projects(
+    db: AsyncSession,
+    q: str | None = None,
+    status_filter: str = "all",
+    limit: int | None = 20,
+    offset: int = 0,
+    ids: list[UUID] | None = None,
+) -> tuple[list[dict], int]:
+    """A page of projects (not in the trash), newest first; q matches the
+    project, its workspace, or its owner's name or email."""
+    conds = [Project.is_deleted.is_(False)]
+    if ids is not None:
+        conds.append(Project.id.in_(ids))
+    if q and q.strip():
+        text = q.strip()
+        conds.append(
+            or_(
+                contains_text(Project.name, text),
+                contains_text(Workspace.name, text),
+                contains_text(User.full_name, text),
+                User.email.ilike(f"%{escape_like(text)}%", escape="\\"),
+            )
         )
-    ).all()
-    ids = [p.id for p, _, _ in rows]
+    if status_filter == "active":
+        conds.append(Project.status != "archived")
+    elif status_filter == "archived":
+        conds.append(Project.status == "archived")
+
+    def joined(stmt):
+        return stmt.outerjoin(
+            Workspace, Workspace.id == Project.workspace_id
+        ).outerjoin(User, User.id == Project.owner_id)
+
+    total = (
+        await db.scalar(
+            joined(select(func.count(Project.id)).select_from(Project)).where(*conds)
+        )
+        or 0
+    )
+    page = joined(select(Project, Workspace, User)).where(*conds)
+    page = page.order_by(Project.created_at.desc(), Project.id)
+    if limit is not None:
+        page = page.limit(limit).offset(offset)
+    rows = (await db.execute(page)).all()
+    page_ids = [p.id for p, _, _ in rows]
     counts: dict = {}
-    if ids:
-        for project_id, done, total in (
+    if page_ids:
+        for project_id, done, count in (
             await db.execute(
                 select(
                     Task.project_id,
                     func.count(Task.id).filter(Task.status == "done"),
                     func.count(Task.id),
                 )
-                .where(Task.project_id.in_(ids), Task.is_deleted.is_(False))
+                .where(Task.project_id.in_(page_ids), Task.is_deleted.is_(False))
                 .group_by(Task.project_id)
             )
         ).all():
-            counts[project_id] = (done, total)
-    return [
+            counts[project_id] = (done, count)
+    items = [
         {
             "id": p.id,
             "name": p.name,
@@ -205,3 +240,4 @@ async def list_projects(db: AsyncSession) -> list[dict]:
         }
         for p, ws, owner in rows
     ]
+    return items, total

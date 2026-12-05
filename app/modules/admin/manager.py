@@ -2,11 +2,11 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
+from app.core.text_search import contains_text, escape_like
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
@@ -16,11 +16,6 @@ from app.modules.auth.security import get_password_hash
 
 
 class AdminManager:
-    async def list_users(self, db: AsyncSession) -> list[User]:
-        stmt = select(User).order_by(User.created_at.desc())
-        result = await db.execute(stmt)
-        return list(result.scalars().all())
-
     async def update_user_role(
         self,
         db: AsyncSession,
@@ -93,82 +88,164 @@ class AdminManager:
         await db.refresh(user)
         return user
 
-    async def list_workspaces(self, db: AsyncSession) -> list[dict]:
-        stmt = (
-            select(Workspace)
-            .options(selectinload(Workspace.owner))
-            .order_by(Workspace.created_at.desc())
-        )
-        result = await db.execute(stmt)
-        ws_list = result.scalars().all()
-
-        if not ws_list:
-            return []
-
-        ws_ids = [w.id for w in ws_list]
-
-        # Projects count
-        p_counts_stmt = (
-            select(Project.workspace_id, func.count(Project.id))
-            .where(Project.workspace_id.in_(ws_ids), Project.is_deleted == False)
-            .group_by(Project.workspace_id)
-        )
-        p_counts: dict[uuid.UUID | None, int] = {
-            r[0]: r[1] for r in (await db.execute(p_counts_stmt)).all()
-        }
-
-        # Tasks count
-        t_counts_stmt = (
-            select(Project.workspace_id, func.count(Task.id))
-            .join(Project, Project.id == Task.project_id)
-            .where(
-                Project.workspace_id.in_(ws_ids),
-                Task.is_deleted == False,
-                Project.is_deleted == False,
+    async def list_users(
+        self,
+        db: AsyncSession,
+        q: str | None = None,
+        status_filter: str = "all",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[User], int]:
+        """A page of users, newest first; q matches name or email."""
+        conds = []
+        if q and q.strip():
+            conds.append(
+                or_(
+                    contains_text(User.full_name, q.strip()),
+                    User.email.ilike(f"%{escape_like(q.strip())}%", escape="\\"),
+                )
             )
-            .group_by(Project.workspace_id)
+        if status_filter == "active":
+            conds.append(User.is_active.is_(True))
+        elif status_filter == "blocked":
+            conds.append(User.is_active.is_(False))
+        total = await db.scalar(select(func.count(User.id)).where(*conds)) or 0
+        rows = await db.scalars(
+            select(User)
+            .where(*conds)
+            .order_by(User.created_at.desc(), User.id)
+            .limit(limit)
+            .offset(offset)
         )
-        t_counts: dict[uuid.UUID | None, int] = {
-            r[0]: r[1] for r in (await db.execute(t_counts_stmt)).all()
-        }
+        return list(rows.all()), total
 
-        # Members count
-        m_counts_stmt = (
-            select(WorkspaceMember.workspace_id, func.count(WorkspaceMember.user_id))
-            .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
-            .where(
-                WorkspaceMember.workspace_id.in_(ws_ids),
-                WorkspaceMember.is_deleted.is_(False),
-                WorkspaceMember.user_id != Workspace.owner_id,
+    async def list_workspaces(
+        self,
+        db: AsyncSession,
+        q: str | None = None,
+        status_filter: str = "all",
+        limit: int | None = 20,
+        offset: int = 0,
+        ids: list[uuid.UUID] | None = None,
+    ) -> tuple[list[dict], int]:
+        """A page of workspaces, newest first, with their counts; q matches the
+        workspace name or the owner's name or email."""
+        conds = []
+        if ids is not None:
+            conds.append(Workspace.id.in_(ids))
+        if q and q.strip():
+            text = q.strip()
+            conds.append(
+                or_(
+                    contains_text(Workspace.name, text),
+                    contains_text(User.full_name, text),
+                    User.email.ilike(f"%{escape_like(text)}%", escape="\\"),
+                )
             )
-            .group_by(WorkspaceMember.workspace_id)
+        if status_filter == "active":
+            conds.append(Workspace.archived_at.is_(None))
+        elif status_filter == "archived":
+            conds.append(Workspace.archived_at.is_not(None))
+        base = select(Workspace, User).outerjoin(User, User.id == Workspace.owner_id)
+        total = (
+            await db.scalar(
+                select(func.count(Workspace.id))
+                .select_from(Workspace)
+                .outerjoin(User, User.id == Workspace.owner_id)
+                .where(*conds)
+            )
+            or 0
         )
-        m_counts: dict[uuid.UUID, int] = {
-            r[0]: r[1] for r in (await db.execute(m_counts_stmt)).all()
-        }
+        page = base.where(*conds).order_by(Workspace.created_at.desc(), Workspace.id)
+        if limit is not None:
+            page = page.limit(limit).offset(offset)
+        rows = (await db.execute(page)).all()
+        if not rows:
+            return [], total
+        ws_ids = [w.id for w, _ in rows]
 
-        workspaces = []
-        for w in ws_list:
-            owner_name = w.owner.full_name if w.owner else "Unknown"
-            owner_email = w.owner.email if w.owner else "unknown@example.com"
-
-            workspaces.append(
-                {
-                    "id": w.id,
-                    "name": w.name,
-                    "type": w.type,
-                    "owner_name": owner_name,
-                    "owner_email": owner_email,
-                    "projects_count": p_counts.get(w.id, 0),
-                    "tasks_count": t_counts.get(w.id, 0),
-                    "members_count": m_counts.get(w.id, 0) + 1,
-                    "owner_id": w.owner_id,
-                    "archived_at": w.archived_at,
-                    "created_at": w.created_at,
-                }
+        p_counts = dict(
+            (
+                await db.execute(
+                    select(Project.workspace_id, func.count(Project.id))
+                    .where(
+                        Project.workspace_id.in_(ws_ids), Project.is_deleted.is_(False)
+                    )
+                    .group_by(Project.workspace_id)
+                )
+            ).all()
+        )
+        t_counts = dict(
+            (
+                await db.execute(
+                    select(Project.workspace_id, func.count(Task.id))
+                    .join(Project, Project.id == Task.project_id)
+                    .where(
+                        Project.workspace_id.in_(ws_ids),
+                        Task.is_deleted.is_(False),
+                        Project.is_deleted.is_(False),
+                    )
+                    .group_by(Project.workspace_id)
+                )
+            ).all()
+        )
+        # live members besides the owner (who has no member row of their own)
+        m_counts = dict(
+            (
+                await db.execute(
+                    select(
+                        WorkspaceMember.workspace_id,
+                        func.count(WorkspaceMember.user_id),
+                    )
+                    .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+                    .where(
+                        WorkspaceMember.workspace_id.in_(ws_ids),
+                        WorkspaceMember.is_deleted.is_(False),
+                        WorkspaceMember.user_id != Workspace.owner_id,
+                    )
+                    .group_by(WorkspaceMember.workspace_id)
+                )
+            ).all()
+        )
+        # everyone keeps one live personal workspace: tell the page which one
+        owners = {w.owner_id for w, _ in rows if w.type == "personal"}
+        live_personal = (
+            dict(
+                (
+                    await db.execute(
+                        select(Workspace.owner_id, func.count(Workspace.id))
+                        .where(
+                            Workspace.owner_id.in_(owners),
+                            Workspace.type == "personal",
+                            Workspace.archived_at.is_(None),
+                        )
+                        .group_by(Workspace.owner_id)
+                    )
+                ).all()
             )
-
-        return workspaces
+            if owners
+            else {}
+        )
+        out = [
+            {
+                "id": w.id,
+                "name": w.name,
+                "type": w.type,
+                "owner_id": w.owner_id,
+                "owner_name": owner.full_name if owner else "",
+                "owner_email": owner.email if owner else "",
+                "projects_count": p_counts.get(w.id, 0),
+                "tasks_count": t_counts.get(w.id, 0),
+                "members_count": m_counts.get(w.id, 0) + 1,
+                "is_last_personal": w.type == "personal"
+                and w.archived_at is None
+                and live_personal.get(w.owner_id, 0) <= 1,
+                "archived_at": w.archived_at,
+                "created_at": w.created_at,
+            }
+            for w, owner in rows
+        ]
+        return out, total
 
     async def update_user_profile(
         self,

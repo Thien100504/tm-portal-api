@@ -31,6 +31,8 @@ class WorkspaceAdminResponse(BaseModel):
     tasks_count: int
     members_count: int
     owner_id: UUID | None = None
+    # the owner's only live personal workspace: cannot be archived or deleted
+    is_last_personal: bool = False
     archived_at: datetime | None = None
     created_at: datetime
 
@@ -101,3 +103,18 @@ class AdminProjectResponse(BaseModel):
 
 class AdminWorkspaceTransfer(BaseModel):
     user_id: UUID
+
+
+class AdminUserPage(BaseModel):
+    items: list[AdminUserResponse]
+    total: int
+
+
+class AdminWorkspacePage(BaseModel):
+    items: list[WorkspaceAdminResponse]
+    total: int
+
+
+class AdminProjectPage(BaseModel):
+    items: list[AdminProjectResponse]
+    total: int

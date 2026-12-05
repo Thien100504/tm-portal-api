@@ -24,6 +24,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.modules.admin import router as admin_router
 from app.modules.admin import system
+from app.modules.admin.manager import admin_manager
 from app.modules.workspaces import lifecycle
 from app.modules.workspaces.manager import workspace_manager
 
@@ -348,6 +349,59 @@ async def test_overview_counts(db):
     assert data["projects"] == {"total": 2, "archived": 1}
     assert data["tasks"] == {"total": 2, "done": 1, "overdue": 1, "created_7d": 2}
 
-    projects = {p["name"]: p for p in await system.list_projects(db)}
+    items, total = await system.list_projects(db)
+    assert total == 2
+    projects = {p["name"]: p for p in items}
     assert (projects["Shop"]["tasks_done"], projects["Shop"]["tasks_count"]) == (1, 2)
     assert projects["Old"]["status"] == "archived"
+
+
+@pytest.mark.asyncio
+async def test_admin_lists_are_paged_searched_and_filtered(db):
+    owner = _user(db, "Nguyễn Văn Chủ")
+    others = [_user(db, f"User {i}") for i in range(4)]
+    blocked = _user(db, "Blocked", is_active=False)
+    await db.flush()
+    teams = []
+    for i in range(5):
+        teams.append(await _team(db, owner, name=f"Nhóm {i}"))
+    mine = Workspace(name="Riêng", type="personal", owner_id=owner.id, settings={})
+    db.add(mine)
+    await db.flush()
+    for i, ws in enumerate(teams):
+        _project(db, ws, owner, f"Dự án {i}", status="archived" if i < 2 else "active")
+    await db.commit()
+    await lifecycle.archive_workspace(db, teams[0])
+
+    # users: pages, search without accents, status
+    page1, total = await admin_manager.list_users(db, limit=4, offset=0)
+    page2, _ = await admin_manager.list_users(db, limit=4, offset=4)
+    assert total == 6 and len(page1) == 4 and len(page2) == 2
+    assert not {u.id for u in page1} & {u.id for u in page2}
+    found, n = await admin_manager.list_users(db, q="nguyen van")
+    assert n == 1 and found[0].id == owner.id
+    found, n = await admin_manager.list_users(db, q=others[0].email[:12])
+    assert n == 1 and found[0].id == others[0].id
+    found, n = await admin_manager.list_users(db, status_filter="blocked")
+    assert [u.id for u in found] == [blocked.id]
+
+    # workspaces: search by owner, archived filter, the last personal one
+    rows, n = await admin_manager.list_workspaces(db, q="nguyen", limit=2)
+    assert n == 6 and len(rows) == 2
+    rows, n = await admin_manager.list_workspaces(db, status_filter="archived")
+    assert n == 1 and rows[0]["id"] == teams[0].id
+    rows, _ = await admin_manager.list_workspaces(db, q="Riêng")
+    assert rows[0]["is_last_personal"] is True
+    rows, _ = await admin_manager.list_workspaces(db, q="nhom 3")
+    assert [r["name"] for r in rows] == ["Nhóm 3"] and not rows[0]["is_last_personal"]
+
+    # projects: search across workspace and owner, status
+    items, n = await system.list_projects(db, q="du an 4")
+    assert n == 1 and items[0]["name"] == "Dự án 4"
+    items, n = await system.list_projects(db, q="Nhóm 1")
+    assert n == 1 and items[0]["workspace_name"] == "Nhóm 1"
+    # 2 archived on their own + 1 archived with its workspace (Nhóm 0's was already)
+    items, n = await system.list_projects(db, status_filter="archived", limit=1)
+    assert n == 2 and len(items) == 1
+    items, n = await system.list_projects(db, status_filter="active")
+    assert n == 3

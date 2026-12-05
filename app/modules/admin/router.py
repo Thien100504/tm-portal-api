@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
@@ -11,10 +12,13 @@ from app.modules.admin import audit, system
 from app.modules.admin.manager import admin_manager
 from app.modules.admin.schemas import (
     AdminAuditLogPage,
+    AdminProjectPage,
     AdminProjectResponse,
+    AdminUserPage,
     AdminUserResponse,
     AdminUserUpdate,
     AdminWorkspaceDetail,
+    AdminWorkspacePage,
     AdminWorkspaceTransfer,
     WorkspaceAdminResponse,
 )
@@ -27,10 +31,21 @@ router = APIRouter(
 )
 
 
-@router.get("/users", response_model=list[AdminUserResponse])
-async def list_users(db: AsyncSession = Depends(get_db, scope="function")):
-    """List every user of the system (admin only)."""
-    return await admin_manager.list_users(db)
+PAGE_SIZE = Query(20, ge=1, le=100)
+OFFSET = Query(0, ge=0)
+
+
+@router.get("/users", response_model=AdminUserPage)
+async def list_users(
+    q: str | None = Query(None, max_length=100),
+    status_filter: Literal["all", "active", "blocked"] = Query("all", alias="status"),
+    limit: int = PAGE_SIZE,
+    offset: int = OFFSET,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """A page of users; q matches name or email (admin only)."""
+    items, total = await admin_manager.list_users(db, q, status_filter, limit, offset)
+    return {"items": items, "total": total}
 
 
 @router.put("/users/{user_id}/role", response_model=AdminUserResponse)
@@ -63,10 +78,19 @@ async def update_user_status(
     )
 
 
-@router.get("/workspaces", response_model=list[WorkspaceAdminResponse])
-async def list_workspaces(db: AsyncSession = Depends(get_db, scope="function")):
-    """List every workspace (admin only)."""
-    return await admin_manager.list_workspaces(db)
+@router.get("/workspaces", response_model=AdminWorkspacePage)
+async def list_workspaces(
+    q: str | None = Query(None, max_length=100),
+    status_filter: Literal["all", "active", "archived"] = Query("all", alias="status"),
+    limit: int = PAGE_SIZE,
+    offset: int = OFFSET,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """A page of workspaces; q matches its name or the owner (admin only)."""
+    items, total = await admin_manager.list_workspaces(
+        db, q, status_filter, limit, offset
+    )
+    return {"items": items, "total": total}
 
 
 @router.put("/users/{user_id}/profile", response_model=AdminUserResponse)
@@ -199,14 +223,21 @@ async def delete_workspace(
 
 
 async def _workspace_row(db: AsyncSession, workspace_id: UUID) -> dict:
-    rows = await admin_manager.list_workspaces(db)
-    return next(r for r in rows if r["id"] == workspace_id)
+    rows, _ = await admin_manager.list_workspaces(db, ids=[workspace_id], limit=None)
+    return rows[0]
 
 
-@router.get("/projects", response_model=list[AdminProjectResponse])
-async def list_projects(db: AsyncSession = Depends(get_db, scope="function")):
-    """Every project of the system (admin only)."""
-    return await system.list_projects(db)
+@router.get("/projects", response_model=AdminProjectPage)
+async def list_projects(
+    q: str | None = Query(None, max_length=100),
+    status_filter: Literal["all", "active", "archived"] = Query("all", alias="status"),
+    limit: int = PAGE_SIZE,
+    offset: int = OFFSET,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """A page of projects; q matches the project, workspace or owner (admin only)."""
+    items, total = await system.list_projects(db, q, status_filter, limit, offset)
+    return {"items": items, "total": total}
 
 
 async def _set_project_archived(
@@ -231,7 +262,8 @@ async def _set_project_archived(
         project.status = "archived" if archived else "active"
         project.archived_with_workspace = False
         await db.commit()
-    return next(p for p in await system.list_projects(db) if p["id"] == project_id)
+    items, _ = await system.list_projects(db, ids=[project_id], limit=None)
+    return items[0]
 
 
 @router.post("/projects/{project_id}/archive", response_model=AdminProjectResponse)
