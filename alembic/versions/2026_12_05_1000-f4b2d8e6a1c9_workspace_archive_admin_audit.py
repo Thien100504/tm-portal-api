@@ -65,6 +65,7 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_admin_audit_logs_actor_id", "admin_audit_logs", ["actor_id"])
+    op.create_index("ix_admin_audit_logs_id", "admin_audit_logs", ["id"])
     op.create_index("ix_admin_audit_logs_action", "admin_audit_logs", ["action"])
     op.create_index(
         "ix_admin_audit_logs_created_at", "admin_audit_logs", ["created_at"]
@@ -74,6 +75,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_admin_audit_logs_created_at", table_name="admin_audit_logs")
     op.drop_index("ix_admin_audit_logs_action", table_name="admin_audit_logs")
+    op.drop_index("ix_admin_audit_logs_id", table_name="admin_audit_logs")
     op.drop_index("ix_admin_audit_logs_actor_id", table_name="admin_audit_logs")
     op.drop_table("admin_audit_logs")
     op.drop_column("users", "last_login_at")
