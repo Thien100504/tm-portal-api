@@ -9,12 +9,18 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_get_for_user_success():
+async def test_list_for_user_success():
     from app.modules.notifications import service as svc
 
     mock_response = MagicMock()
     mock_response.raise_for_status = MagicMock()
-    mock_response.json.return_value = [{"id": "1", "title": "Hello"}]
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "items": [{"id": "1", "title": "Hello"}],
+        "next_cursor": None,
+        "total": 1,
+        "counts": {},
+    }
 
     mock_client = AsyncMock()
     mock_client.get = AsyncMock(return_value=mock_response)
@@ -22,14 +28,14 @@ async def test_get_for_user_success():
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
     with patch("httpx.AsyncClient", return_value=mock_client):
-        result = await svc.get_for_user(None, uuid.uuid4())
+        result = await svc.list_for_user(uuid.uuid4())
 
-    assert len(result) == 1
-    assert result[0]["title"] == "Hello"
+    assert result["total"] == 1
+    assert result["items"][0]["title"] == "Hello"
 
 
 @pytest.mark.asyncio
-async def test_get_for_user_service_down():
+async def test_list_for_user_service_down():
     from fastapi import HTTPException
 
     from app.modules.notifications import service as svc
@@ -41,7 +47,7 @@ async def test_get_for_user_service_down():
 
     with patch("httpx.AsyncClient", return_value=mock_client):
         with pytest.raises(HTTPException) as exc:
-            await svc.get_for_user(None, uuid.uuid4())
+            await svc.list_for_user(uuid.uuid4())
     assert exc.value.status_code == 503
 
 

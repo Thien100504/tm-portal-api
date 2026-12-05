@@ -100,7 +100,10 @@ def test_list_rejects_invalid_limit():
         client = TestClient(app)
         assert client.get("/api/v1/notifications?limit=0").status_code == 422
         assert client.get("/api/v1/notifications?limit=101").status_code == 422
-        assert client.get("/api/v1/notifications?offset=-1").status_code == 422
+        # paged by cursor; an absurdly long one is refused before any call
+        assert (
+            client.get("/api/v1/notifications?cursor=" + "x" * 201).status_code == 422
+        )
     finally:
         app.dependency_overrides.pop(get_current_active_user, None)
 
@@ -125,3 +128,44 @@ async def test_task_notifications_have_distinct_dedup_fields():
         )
     assert a["event"] == "notification.task.assigned"
     assert a["task_id"] and a["task_id"] != b["task_id"]
+
+
+@pytest.mark.asyncio
+async def test_list_passes_the_cursor_and_filters():
+    calls = []
+    payload = {"items": [], "next_cursor": "abc", "total": 41, "counts": {"task": 41}}
+
+    class Recording(_client(200, payload)):
+        async def get(self, url, **kwargs):
+            calls.append((url, kwargs.get("params")))
+            return await super().get(url, **kwargs)
+
+    uid = uuid.uuid4()
+    with patch.object(notif_svc.httpx, "AsyncClient", Recording):
+        page = await notif_svc.list_for_user(
+            uid, 20, cursor="xyz", unread_only=True, entity_type="task"
+        )
+        assert page["total"] == 41 and page["next_cursor"] == "abc"
+        await notif_svc.list_for_user(uid)
+    assert calls[0][0].endswith("/notifications")
+    assert calls[0][1] == {
+        "user_id": str(uid),
+        "limit": 20,
+        "cursor": "xyz",
+        "unread_only": "true",
+        "entity_type": "task",
+    }
+    # no filter, first page: only the size is sent
+    assert calls[1][1] == {"user_id": str(uid), "limit": 20}
+
+
+@pytest.mark.asyncio
+async def test_a_bad_cursor_is_a_422_and_a_down_service_a_503():
+    with patch.object(notif_svc.httpx, "AsyncClient", _client(422)):
+        with pytest.raises(HTTPException) as exc:
+            await notif_svc.list_for_user(uuid.uuid4(), cursor="nope")
+    assert exc.value.status_code == 422
+    with patch.object(notif_svc.httpx, "AsyncClient", _client(500)):
+        with pytest.raises(HTTPException) as exc:
+            await notif_svc.list_for_user(uuid.uuid4())
+    assert exc.value.status_code == 503

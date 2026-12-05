@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import Page, PageParams, page_params
 from app.database import get_db
 from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
@@ -14,8 +15,11 @@ from app.modules.workspaces.schemas import (
     WorkspaceMemberResponse,
     WorkspaceMemberUpdate,
     WorkspaceResponse,
+    WorkspaceSummary,
+    WorkspaceTransfer,
     WorkspaceUpdate,
 )
+from app.modules.workspaces import lifecycle
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -27,6 +31,67 @@ async def list_workspaces(
 ):
     """List every workspace the user can access."""
     return await workspace_manager.list_workspaces(db, current_user)
+
+
+@router.get("/manage", response_model=list[WorkspaceSummary])
+async def my_workspaces(
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """The user's workspaces with their role and counts, archived ones too."""
+    return await workspace_manager.summaries(db, current_user)
+
+
+@router.post("/{workspace_id}/archive", response_model=WorkspaceResponse)
+async def archive_workspace(
+    workspace_id: UUID,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Archive a workspace and its projects: view only until restored. Owner."""
+    ws = await workspace_manager.require_owner(db, workspace_id, current_user)
+    ws = await lifecycle.archive_workspace(db, ws)
+    await workspace_manager._broadcast_workspace_update(db, workspace_id)
+    return ws
+
+
+@router.post("/{workspace_id}/unarchive", response_model=WorkspaceResponse)
+async def unarchive_workspace(
+    workspace_id: UUID,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Restore an archived workspace and the projects archived with it. Owner."""
+    ws = await workspace_manager.require_owner(db, workspace_id, current_user)
+    ws = await lifecycle.unarchive_workspace(db, ws)
+    await workspace_manager._broadcast_workspace_update(db, workspace_id)
+    return ws
+
+
+@router.post("/{workspace_id}/transfer", response_model=WorkspaceResponse)
+async def transfer_workspace(
+    workspace_id: UUID,
+    body: WorkspaceTransfer,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Hand a team workspace to one of its members; the owner stays as a
+    Workspace Admin. Owner."""
+    ws = await workspace_manager.require_owner(db, workspace_id, current_user)
+    ws = await lifecycle.transfer_ownership(db, ws, body.user_id)
+    await workspace_manager._broadcast_workspace_update(db, workspace_id)
+    return ws
+
+
+@router.post("/{workspace_id}/leave", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_workspace(
+    workspace_id: UUID,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Leave a workspace (and its projects). Not the owner."""
+    ws = await workspace_manager.get_workspace(db, workspace_id, current_user)
+    await lifecycle.leave_workspace(db, ws, current_user)
 
 
 @router.post("", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
@@ -72,14 +137,19 @@ async def delete_workspace(
     return await workspace_manager.delete_workspace(db, workspace_id, current_user)
 
 
-@router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
+@router.get("/{workspace_id}/members", response_model=Page[WorkspaceMemberResponse])
 async def get_workspace_members(
     workspace_id: UUID,
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List the workspace members."""
-    return await workspace_manager.get_workspace_members(db, workspace_id, current_user)
+    """The workspace members by name, a page at a time; q matches name or email."""
+    items, total = await workspace_manager.members_page(
+        db, workspace_id, current_user, q, page.limit, page.offset
+    )
+    return {"items": items, "total": total}
 
 
 @router.get(

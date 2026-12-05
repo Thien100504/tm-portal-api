@@ -43,6 +43,12 @@ class Workspace(UUIDMixin, TimestampMixin, Base):
         },
     )
 
+    # set while the workspace is archived: it and its projects can only be
+    # viewed, and it is left out of the workspace switcher
+    archived_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # Relationships
     owner: Mapped[User] = relationship("User", foreign_keys=[owner_id])
     projects: Mapped[list[Project]] = relationship(

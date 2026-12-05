@@ -1,8 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import Page, PageParams, page_params
 from app.database import get_db
 from app.events.project_events import project_events
 from app.models.user import User
@@ -13,8 +16,10 @@ from app.modules.auth.manager import user_manager
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
 from app.models.project import Project
 from app.modules.notifications import service as notification_service
+from app.modules.workspaces.lifecycle import ensure_workspace_id_active
 from app.modules.projects.manager import TRASH_DAYS, project_manager
 from app.modules.projects.schemas import (
+    ProjectPage,
     ProjectCreate,
     ProjectMemberCreate,
     ProjectMemberResponse,
@@ -28,15 +33,20 @@ from app.modules.rbac.manager import rbac_manager
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-@router.get("", response_model=list[ProjectResponse])
+@router.get("", response_model=ProjectPage)
 async def get_projects(
     workspace_id: uuid.UUID | None = None,
+    status_filter: Literal["all", "active", "archived"] = Query("all", alias="status"),
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List the projects the user owns or is a member of."""
-    return await project_manager.get_projects_for_user(
-        db, current_user.id, workspace_id
+    """The projects the user can see (owns, is a member of, or through their
+    workspace), a page at a time, newest first. q matches the name (accents
+    optional); active_count / archived_count count both tabs under q."""
+    return await project_manager.page_for_user(
+        db, current_user.id, workspace_id, status_filter, q, page.limit, page.offset
     )
 
 
@@ -88,6 +98,7 @@ async def create_project(
         db, project_in.workspace_id, current_user.id
     ):
         raise HTTPException(status_code=403, detail="project.workspace_forbidden")
+    await ensure_workspace_id_active(db, project_in.workspace_id)
     await _check_methodology(db, project_in.workspace_id, project_in.methodology)
     return await project_manager.create_project_with_owner(
         db, project_in, current_user.id
@@ -234,18 +245,29 @@ async def unarchive_project(
     project = await get_project_pm_access(
         project_id, db, current_user, allow_archived=True
     )
-    return await project_manager.update(db, db_obj=project, obj_in={"status": "active"})
+    # its workspace is archived: restore the workspace instead
+    await ensure_workspace_id_active(db, project.workspace_id)
+    return await project_manager.update(
+        db,
+        db_obj=project,
+        obj_in={"status": "active", "archived_with_workspace": False},
+    )
 
 
-@router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
+@router.get("/{project_id}/members", response_model=Page[ProjectMemberResponse])
 async def get_members(
     project_id: uuid.UUID,
+    q: str | None = Query(None, max_length=100),
+    page: PageParams = Depends(page_params),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
-    """List the project members."""
+    """The project members by name, a page at a time; q matches name or email."""
     await get_project_access(project_id, db, current_user)
-    return await project_manager.get_all_members(db, project_id)
+    items, total = await project_manager.members_page(
+        db, project_id, q, page.limit, page.offset
+    )
+    return {"items": items, "total": total}
 
 
 @router.post("/{project_id}/members", response_model=ProjectMemberResponse)

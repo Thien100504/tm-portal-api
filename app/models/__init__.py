@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .ai import AIChatMessage, AIChatSession, AIMetric, AISuggestion
+from .audit import AdminAuditLog
 from .automation import AutomationRule, AutomationTimeTrigger
 from .base import Base
 from .epic import Epic
@@ -20,6 +21,7 @@ __all__ = [
     "AIChatSession",
     "AIMetric",
     "AISuggestion",
+    "AdminAuditLog",
     "AutomationRule",
     "AutomationTimeTrigger",
     "Base",

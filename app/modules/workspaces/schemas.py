@@ -37,9 +37,31 @@ class WorkspaceResponse(BaseModel):
     type: str
     owner_id: UUID
     settings: dict[str, Any]
+    archived_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class WorkspaceSummary(BaseModel):
+    """One row of the "My workspaces" page."""
+
+    id: UUID
+    name: str
+    type: str
+    owner_id: UUID
+    owner_name: str
+    owner_email: str
+    # "owner", a workspace role name, or "project_member" (only through a project)
+    my_role: str
+    members_count: int
+    projects_count: int
+    archived_at: datetime | None = None
+    created_at: datetime
+
+
+class WorkspaceTransfer(BaseModel):
+    user_id: UUID
 
 
 from app.modules.auth.schemas import UserResponse

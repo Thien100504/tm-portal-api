@@ -12,6 +12,7 @@ from app.modules.epics.schemas import EpicCreate, EpicResponse, EpicUpdate
 from app.modules.projects.dependencies import get_project_access, get_project_pm_access
 from app.modules.projects.manager import project_manager
 from app.modules.rbac.manager import rbac_manager
+from app.modules.workspaces.lifecycle import ensure_workspace_id_active
 from app.modules.workspaces.features import require_feature
 
 router = APIRouter(
@@ -37,6 +38,8 @@ async def check_epic_manage(epic_project_id, workspace_id, db, current_user) -> 
         db, current_user.id, workspace_id
     ):
         raise HTTPException(status_code=403, detail="epic.edit_forbidden")
+    else:  # a project epic is covered by its (archived) project
+        await ensure_workspace_id_active(db, workspace_id)
 
 
 async def _get_live_epic(db: AsyncSession, epic_id: uuid.UUID) -> Epic:

@@ -507,6 +507,7 @@ async def test_workspace_chat_creates_the_project_in_its_workspace():
     ws_id, user = uuid.uuid4(), SimpleNamespace(id=uuid.uuid4())
     db = AsyncMock()
     db.begin_nested = MagicMock()  # async context manager (a SAVEPOINT)
+    db.get = AsyncMock(return_value=SimpleNamespace(archived_at=None))
     create = AsyncMock(return_value=SimpleNamespace(name="Shop"))
     with (
         patch.object(
@@ -545,6 +546,7 @@ async def test_workspace_chat_creates_the_project_in_its_workspace():
 async def test_a_failed_project_create_keeps_the_session_usable():
     db = AsyncMock()
     db.begin_nested = MagicMock()
+    db.get = AsyncMock(return_value=SimpleNamespace(archived_at=None))
     with (
         patch.object(
             workspace_chat.project_manager,
@@ -578,6 +580,8 @@ async def test_a_failed_project_create_keeps_the_session_usable():
 )
 async def test_bad_project_details_are_reported(args):
     create = AsyncMock()
+    db = AsyncMock()
+    db.get = AsyncMock(return_value=SimpleNamespace(archived_at=None))
     with (
         patch.object(
             workspace_chat.project_manager,
@@ -592,7 +596,7 @@ async def test_bad_project_details_are_reported(args):
             _tool("create_project", args),
             [],
             SimpleNamespace(id=uuid.uuid4()),
-            AsyncMock(),
+            db,
             workspace_id=uuid.uuid4(),
         )
     assert out.startswith("Error: invalid project details")
@@ -611,3 +615,32 @@ def test_a_waterfall_project_line_has_no_sprint():
         }
     )
     assert line == "- Thesis (waterfall): 4 tasks, 1 done (25%), 0 overdue"
+
+
+@pytest.mark.asyncio
+async def test_workspace_chat_does_not_create_a_project_in_an_archived_workspace():
+    user = SimpleNamespace(id=uuid.uuid4())
+    db = AsyncMock()
+    db.get = AsyncMock(
+        return_value=SimpleNamespace(archived_at=datetime(2026, 12, 1, tzinfo=UTC))
+    )
+    create = AsyncMock()
+    with (
+        patch.object(
+            workspace_chat.project_manager,
+            "is_workspace_member",
+            AsyncMock(return_value=True),
+        ),
+        patch.object(
+            workspace_chat.project_manager, "create_project_with_owner", create
+        ),
+    ):
+        out = await workspace_chat.dispatch_workspace_tool(
+            _tool("create_project", {"name": "Shop"}),
+            [],
+            user,
+            db,
+            workspace_id=uuid.uuid4(),
+        )
+    assert out.startswith("Error: this workspace is archived")
+    create.assert_not_awaited()

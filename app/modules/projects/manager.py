@@ -2,11 +2,12 @@ import uuid
 from datetime import UTC
 
 from fastapi import HTTPException
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.base_manager import BaseManager
+from app.core.text_search import contains_text, escape_like
 from app.models.project import Project, ProjectMember
 from app.models.rbac import Role
 from app.models.workspace import Workspace, WorkspaceMember
@@ -18,18 +19,12 @@ TRASH_DAYS = 30
 
 
 class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
-    async def get_projects_for_user(
-        self,
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        workspace_id: uuid.UUID | None = None,
-    ) -> list[Project]:
+    @staticmethod
+    def _visible_ids(user_id: uuid.UUID, workspace_id: uuid.UUID | None = None):
+        """Ids of the live projects the user can see: owns, is a member of, or
+        through their workspace."""
         query = (
-            select(Project)
-            .options(
-                selectinload(Project.memberships).selectinload(ProjectMember.user),
-                selectinload(Project.memberships).selectinload(ProjectMember.role),
-            )
+            select(Project.id)
             .outerjoin(
                 ProjectMember,
                 and_(
@@ -52,19 +47,29 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
                 | (WorkspaceMember.user_id == user_id)
                 | (Workspace.owner_id == user_id),
             )
-            .distinct()
         )
         if workspace_id:
             query = query.where(Project.workspace_id == workspace_id)
+        return query
 
-        result = await db.execute(query)
-        projects = list(result.scalars().all())
+    @staticmethod
+    def _with_members_query(*conds):
+        return (
+            select(Project)
+            .options(
+                selectinload(Project.memberships).selectinload(ProjectMember.user),
+                selectinload(Project.memberships).selectinload(ProjectMember.role),
+            )
+            .where(*conds)
+            .order_by(Project.created_at.desc(), Project.id)
+        )
 
+    async def _attach_members(self, db: AsyncSession, projects: list[Project]) -> None:
+        """member_count and the live members, for the project cards."""
         project_ids = [p.id for p in projects]
+        counts_map: dict[uuid.UUID, int] = {}
         if project_ids:
-            from sqlalchemy import func
-
-            counts_query = (
+            counts_res = await db.execute(
                 select(ProjectMember.project_id, func.count(ProjectMember.user_id))
                 .where(
                     ProjectMember.project_id.in_(project_ids),
@@ -72,16 +77,68 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
                 )
                 .group_by(ProjectMember.project_id)
             )
-            counts_res = await db.execute(counts_query)
-            counts_map: dict[uuid.UUID, int] = {r[0]: r[1] for r in counts_res.all()}
-        else:
-            counts_map = {}
-
+            counts_map = {r[0]: r[1] for r in counts_res.all()}
         for p in projects:
             setattr(p, "member_count", counts_map.get(p.id, 0))
             setattr(p, "members", [m for m in p.memberships if not m.is_deleted])
 
+    async def get_projects_for_user(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        workspace_id: uuid.UUID | None = None,
+    ) -> list[Project]:
+        """Every project the user can see, newest first."""
+        result = await db.execute(
+            self._with_members_query(
+                Project.id.in_(self._visible_ids(user_id, workspace_id))
+            )
+        )
+        projects = list(result.scalars().all())
+        await self._attach_members(db, projects)
         return projects
+
+    async def page_for_user(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        workspace_id: uuid.UUID | None,
+        status_filter: str,
+        q: str | None,
+        limit: int,
+        offset: int,
+    ) -> dict:
+        """A page of the projects the user can see, newest first, plus how many
+        are active and archived (for the tabs). q matches the name."""
+        visible = Project.id.in_(self._visible_ids(user_id, workspace_id))
+        conds = [visible]
+        if q and q.strip():
+            conds.append(contains_text(Project.name, q.strip()))
+        archived = Project.status == "archived"
+        counts = (
+            await db.execute(
+                select(
+                    func.count(Project.id).filter(~archived),
+                    func.count(Project.id).filter(archived),
+                ).where(*conds)
+            )
+        ).one()
+        if status_filter == "active":
+            conds.append(~archived)
+        elif status_filter == "archived":
+            conds.append(archived)
+        total = await db.scalar(select(func.count(Project.id)).where(*conds)) or 0
+        result = await db.execute(
+            self._with_members_query(*conds).limit(limit).offset(offset)
+        )
+        projects = list(result.scalars().all())
+        await self._attach_members(db, projects)
+        return {
+            "items": projects,
+            "total": total,
+            "active_count": counts[0],
+            "archived_count": counts[1],
+        }
 
     async def attach_member_count(self, db: AsyncSession, project: Project) -> Project:
         from sqlalchemy import func, select
@@ -324,6 +381,52 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
         )
         result = await db.execute(query)
         return list(result.scalars().all())
+
+    async def members_page(
+        self,
+        db: AsyncSession,
+        project_id: uuid.UUID,
+        q: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[ProjectMember], int]:
+        """A page of the project members by name; q matches name or email."""
+        from app.models.user import User
+
+        conds = [
+            ProjectMember.project_id == project_id,
+            ProjectMember.is_deleted.is_(False),
+        ]
+        if q and q.strip():
+            text = q.strip()
+            conds.append(
+                or_(
+                    contains_text(User.full_name, text),
+                    User.email.ilike(f"%{escape_like(text)}%", escape="\\"),
+                )
+            )
+        base = (
+            select(ProjectMember)
+            .join(User, User.id == ProjectMember.user_id)
+            .where(*conds)
+        )
+        total = (
+            await db.scalar(
+                select(func.count(ProjectMember.user_id))
+                .join(User, User.id == ProjectMember.user_id)
+                .where(*conds)
+            )
+            or 0
+        )
+        rows = await db.execute(
+            base.options(
+                selectinload(ProjectMember.user), selectinload(ProjectMember.role)
+            )
+            .order_by(User.full_name, User.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(rows.scalars().all()), total
 
     async def update_member(
         self, db: AsyncSession, member: ProjectMember, obj_in: dict
