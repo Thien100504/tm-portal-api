@@ -27,6 +27,7 @@ from app.events import outbox
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.modules.notifications import service as notif_svc
+from app.modules.projects.membership import active_member_ids
 from app.modules.websocket.manager import manager
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,10 @@ class StakeholderHandler(EventHandler):
         if ctx.task.created_by:
             stakeholders.add(ctx.task.created_by)
         stakeholders.discard(ctx.actor.id)
-        ctx.stakeholders = stakeholders
+        # only people still in the project (someone who left keeps no news of it)
+        ctx.stakeholders = await active_member_ids(
+            ctx.db, ctx.task.project_id, stakeholders
+        )
 
 
 # ═════════════════════════════════════════════════════════════════════

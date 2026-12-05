@@ -453,6 +453,9 @@ class ProjectManager(BaseManager[Project, ProjectCreate, ProjectUpdate]):
         if not member:
             return False
         await db.delete(member)
+        from app.modules.projects.membership import unassign_open_tasks
+
+        await unassign_open_tasks(db, user_id, [project_id])
         await db.flush()
         return True
 

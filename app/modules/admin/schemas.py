@@ -1,7 +1,9 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.modules.auth.schemas import check_password_strength
 
 
 class AdminUserResponse(BaseModel):
@@ -118,3 +120,15 @@ class AdminWorkspacePage(BaseModel):
 class AdminProjectPage(BaseModel):
     items: list[AdminProjectResponse]
     total: int
+
+
+class AdminPasswordReset(BaseModel):
+    """A password set by an admin follows the sign-up rules (it allowed 6
+    characters and no other check)."""
+
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong(cls, v: str) -> str:
+        return check_password_strength(v)

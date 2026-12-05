@@ -12,6 +12,18 @@ from app.events import pipeline as pl
 
 
 @pytest.fixture(autouse=True)
+def _everyone_still_in_the_project():
+    """The fake db has no members table: everyone named is still in the project
+    (leaving is covered against Postgres in test_former_members_pg.py)."""
+
+    async def still_in(_db, _project_id, user_ids):
+        return {u for u in user_ids if u}
+
+    with patch("app.events.task_events.active_member_ids", side_effect=still_in):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def no_audit_write():
     with patch.object(pl, "_spawn", lambda coro: coro.close()):
         yield

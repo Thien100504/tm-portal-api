@@ -203,3 +203,31 @@ async def test_the_bot_name_is_public_and_links_need_sign_in():
     assert bot.status_code == 200
     assert bot.json() == {"configured": True, "username": "TaskFlowBot"}
     assert link.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_code_works_once_the_first_chat_to_send_it_wins(redis):
+    """Someone else who saw the code and sends it later changes nothing."""
+    user = uuid.uuid4()
+    link = await service.create_link("group", user, None)
+    replies = []
+
+    async def fake_call(method, **params):
+        if method == "getUpdates":
+            return [
+                _update(20, f"/link {link.code}"),
+                _update(
+                    21,
+                    f"/link {link.code}",
+                    chat={"id": -2002, "title": "Other", "type": "group"},
+                ),
+            ]
+        replies.append(params)
+        return {}
+
+    with patch.object(service, "_call", side_effect=fake_call):
+        await service.poll_updates()
+        found = await service.link_result(await service.get_link(link.code, user))
+
+    assert found["chat_id"] == "-1001" and found["chat_title"] == "Team"
+    assert "already used" in replies[1]["text"]  # the second chat is told so
