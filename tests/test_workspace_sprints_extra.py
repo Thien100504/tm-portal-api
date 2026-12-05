@@ -22,6 +22,7 @@ def _make_workspace(owner_id=None):
     ws.name = "My Workspace"
     ws.type = "personal"
     ws.is_deleted = False
+    ws.archived_at = None
     return ws
 
 

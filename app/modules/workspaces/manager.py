@@ -8,15 +8,17 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.text_search import contains_text, escape_like
 from app.models.project import Project, ProjectMember
 from app.models.rbac import Role
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvitation, WorkspaceMember
 from app.modules.rbac.manager import rbac_manager
+from app.modules.workspaces.lifecycle import ensure_workspace_active
 from app.modules.workspaces.schemas import (
     WorkspaceCreate,
     WorkspaceMemberInvite,
@@ -236,6 +238,7 @@ class WorkspaceManager:
         current_user: User,
     ) -> Workspace:
         ws = await self._check_workspace_owner(db, workspace_id, current_user.id)
+        ensure_workspace_active(ws)
 
         if ws_in.name is not None:
             ws.name = ws_in.name
@@ -298,27 +301,7 @@ class WorkspaceManager:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="workspace.owner_required"
             )
-        # Deleting cascades to every project and task: refuse while projects remain
-        live_projects = await db.scalar(
-            select(func.count(Project.id)).where(
-                Project.workspace_id == workspace_id, Project.is_deleted.is_(False)
-            )
-        )
-        if live_projects:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="workspace.not_empty"
-            )
-        if ws.type == "personal":
-            personal = await db.scalar(
-                select(func.count(Workspace.id)).where(
-                    Workspace.owner_id == current_user.id, Workspace.type == "personal"
-                )
-            )
-            if (personal or 0) <= 1:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="workspace.last_personal",
-                )
+        await self.ensure_deletable(db, ws)
 
         try:
             await db.delete(ws)
@@ -335,6 +318,124 @@ class WorkspaceManager:
             await db.rollback()
             logger.exception("Unexpected error")
             raise
+
+    async def ensure_deletable(self, db: AsyncSession, ws: Workspace) -> None:
+        """Deleting cascades to every project and task: refused while projects
+        remain. The owner keeps one live personal workspace."""
+        live_projects = await db.scalar(
+            select(func.count(Project.id)).where(
+                Project.workspace_id == ws.id, Project.is_deleted.is_(False)
+            )
+        )
+        if live_projects:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="workspace.not_empty"
+            )
+        if ws.type == "personal" and ws.archived_at is None:
+            live_personal = await db.scalar(
+                select(func.count(Workspace.id)).where(
+                    Workspace.owner_id == ws.owner_id,
+                    Workspace.type == "personal",
+                    Workspace.archived_at.is_(None),
+                )
+            )
+            if (live_personal or 0) <= 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="workspace.last_personal",
+                )
+
+    async def require_owner(
+        self, db: AsyncSession, workspace_id: UUID, current_user: User
+    ) -> Workspace:
+        """Archiving, handing over and deleting are the owner's alone."""
+        ws = await db.get(Workspace, workspace_id)
+        if not ws:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="workspace.not_found"
+            )
+        if ws.owner_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="workspace.owner_required"
+            )
+        return ws
+
+    async def summaries(self, db: AsyncSession, current_user: User) -> list[dict]:
+        """The user's workspaces for the "My workspaces" page: owner, the
+        user's role, project and member counts, archived or not."""
+        workspaces = await self.list_workspaces(db, current_user)
+        if not workspaces:
+            return []
+        ids = [w.id for w in workspaces]
+        owners = {
+            u.id: u
+            for u in (
+                await db.scalars(
+                    select(User).where(User.id.in_({w.owner_id for w in workspaces}))
+                )
+            ).all()
+        }
+        projects = dict(
+            (
+                await db.execute(
+                    select(Project.workspace_id, func.count(Project.id))
+                    .where(Project.workspace_id.in_(ids), Project.is_deleted.is_(False))
+                    .group_by(Project.workspace_id)
+                )
+            ).all()
+        )
+        owner_of = {w.id: w.owner_id for w in workspaces}
+        members: dict = {}
+        for ws_id, user_id in (
+            await db.execute(
+                select(WorkspaceMember.workspace_id, WorkspaceMember.user_id).where(
+                    WorkspaceMember.workspace_id.in_(ids),
+                    WorkspaceMember.is_deleted.is_(False),
+                )
+            )
+        ).all():
+            # the owner is counted once below (a handed-over workspace's new
+            # owner still has their member row)
+            if user_id != owner_of[ws_id]:
+                members[ws_id] = members.get(ws_id, 0) + 1
+        my_roles = dict(
+            (
+                await db.execute(
+                    select(WorkspaceMember.workspace_id, Role.name)
+                    .outerjoin(Role, Role.id == WorkspaceMember.role_id)
+                    .where(
+                        WorkspaceMember.workspace_id.in_(ids),
+                        WorkspaceMember.user_id == current_user.id,
+                        WorkspaceMember.is_deleted.is_(False),
+                    )
+                )
+            ).all()
+        )
+        out = []
+        for w in workspaces:
+            owner = owners.get(w.owner_id)
+            if w.owner_id == current_user.id:
+                role = "owner"
+            elif w.id in my_roles:
+                role = my_roles[w.id] or "Workspace Member"
+            else:
+                role = "project_member"  # only through a project of it
+            out.append(
+                {
+                    "id": w.id,
+                    "name": w.name,
+                    "type": w.type,
+                    "owner_id": w.owner_id,
+                    "owner_name": owner.full_name if owner else "",
+                    "owner_email": owner.email if owner else "",
+                    "my_role": role,
+                    "members_count": members.get(w.id, 0) + 1,  # + the owner
+                    "projects_count": projects.get(w.id, 0),
+                    "archived_at": w.archived_at,
+                    "created_at": w.created_at,
+                }
+            )
+        return out
 
     async def get_workspace_members(
         self, db: AsyncSession, workspace_id: UUID, current_user: User
@@ -357,6 +458,52 @@ class WorkspaceManager:
 
         res = await db.execute(stmt)
         return list(res.scalars().all())
+
+    async def members_page(
+        self,
+        db: AsyncSession,
+        workspace_id: UUID,
+        current_user: User,
+        q: str | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[WorkspaceMember], int]:
+        """A page of the workspace members by name; q matches name or email."""
+        await self.get_workspace(db, workspace_id, current_user)
+        conds = [
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.is_deleted.is_(False),
+        ]
+        if q and q.strip():
+            text = q.strip()
+            conds.append(
+                or_(
+                    contains_text(User.full_name, text),
+                    User.email.ilike(f"%{escape_like(text)}%", escape="\\"),
+                )
+            )
+        total = (
+            await db.scalar(
+                select(func.count(WorkspaceMember.user_id))
+                .join(User, User.id == WorkspaceMember.user_id)
+                .where(*conds)
+            )
+            or 0
+        )
+        rows = await db.execute(
+            select(WorkspaceMember)
+            .join(User, User.id == WorkspaceMember.user_id)
+            .where(*conds)
+            .options(
+                selectinload(WorkspaceMember.user),
+                selectinload(WorkspaceMember.role).selectinload(Role.permissions),
+            )
+            .order_by(User.full_name, User.id)
+            .limit(limit)
+            .offset(offset)
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.scalars().all()), total
 
     async def get_workspace_invitations(
         self, db: AsyncSession, workspace_id: UUID, current_user: User
@@ -387,6 +534,7 @@ class WorkspaceManager:
         current_user: User,
     ) -> dict[str, str]:
         ws = await self._check_workspace_owner(db, workspace_id, current_user.id)
+        ensure_workspace_active(ws)
         if ws.type == "personal":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -455,6 +603,7 @@ class WorkspaceManager:
         current_user: User,
     ) -> WorkspaceMember:
         ws = await self._check_workspace_owner(db, workspace_id, current_user.id)
+        ensure_workspace_active(ws)
         self._check_target_member(ws, user_id, current_user)
 
         mem = await db.scalar(
@@ -505,6 +654,7 @@ class WorkspaceManager:
         self, db: AsyncSession, workspace_id: UUID, user_id: UUID, current_user: User
     ) -> None:
         ws = await self._check_workspace_owner(db, workspace_id, current_user.id)
+        ensure_workspace_active(ws)
         self._check_target_member(ws, user_id, current_user)
 
         mem = await db.scalar(

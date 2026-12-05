@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, ForeignKey, String, Text
+from sqlalchemy import Boolean, Date, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, SoftDeleteMixin, TimestampMixin, UUIDMixin
@@ -70,6 +70,11 @@ class Project(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
         String(20), default="kanban", server_default="kanban", nullable=False
     )
     status: Mapped[str] = mapped_column(String, default="active", nullable=False)
+    # archived because its workspace was: restored with the workspace (a project
+    # archived on its own stays archived)
+    archived_with_workspace: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     telegram_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)

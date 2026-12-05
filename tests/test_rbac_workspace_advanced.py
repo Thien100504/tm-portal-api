@@ -20,6 +20,7 @@ def _make_ws(owner_id=None):
     ws.id = uuid.uuid4()
     ws.owner_id = owner_id or uuid.uuid4()
     ws.is_deleted = False
+    ws.archived_at = None
     return ws
 
 

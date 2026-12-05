@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -52,6 +53,9 @@ REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
 def _issue_tokens(user: User, response: Response | None = None) -> dict:
+    # sign-in and refresh: "active in the last 7 days" on the admin page (saved
+    # by get_db's commit)
+    user.last_login_at = datetime.now(UTC)
     tokens = {
         "access_token": security.create_access_token(user.id),
         "refresh_token": security.create_refresh_token(user.id),

@@ -40,6 +40,22 @@ described here, say TaskManager does not have it (do not invent screens such as
 - What someone can do in a project comes from their role; buttons they cannot use
   are hidden. The AI assistant acts with the user's own permissions.
 
+## My workspaces (archive, hand over, leave)
+- "My workspaces" page (from the workspace selector in the sidebar): every
+  workspace you are in, with your role, its owner, members and projects; tabs
+  "Active" and "Archived".
+- Owner only: rename; Archive (the workspace and all its projects can only be
+  viewed, and it leaves the workspace selector); Restore (brings back the
+  projects archived with it, not a project that was archived on its own);
+  Hand over to a member (team workspaces; you stay as Workspace Admin); Delete
+  (only when it has no projects). Everyone keeps at least one personal
+  workspace that is not archived.
+- A member (not the owner) can Leave: they lose the workspace and their places
+  in its projects. Someone who owns a project there hands that project over
+  first.
+- A project of an archived workspace cannot be restored on its own: restore
+  the workspace.
+
 ## Archive, trash and deleting projects
 - Projects page: tabs "Active", "Archived" and "Trash"; the "⋮" menu on a
   project card has Archive / Restore and Move to trash.

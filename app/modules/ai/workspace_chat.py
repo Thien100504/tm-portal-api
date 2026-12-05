@@ -199,6 +199,11 @@ async def _create_project(
     # same rule as POST /projects: any member of the workspace may create one
     if not await project_manager.is_workspace_member(db, workspace_id, user.id):
         return "Error: you are not a member of this workspace, so you cannot create projects here."
+    from app.models.workspace import Workspace
+
+    workspace = await db.get(Workspace, workspace_id)
+    if workspace is not None and workspace.archived_at is not None:
+        return "Error: this workspace is archived: it can only be viewed until its owner restores it (My workspaces page)."
     try:
         project_in = ProjectCreate(
             name=str(args.get("name") or "").strip(),

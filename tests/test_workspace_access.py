@@ -16,7 +16,9 @@ def _user():
 
 
 def _ws(owner_id, type="team"):
-    return SimpleNamespace(id=uuid.uuid4(), owner_id=owner_id, type=type)
+    return SimpleNamespace(
+        id=uuid.uuid4(), owner_id=owner_id, type=type, archived_at=None
+    )
 
 
 def _db(scalars=()):
