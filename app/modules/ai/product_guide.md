@@ -54,13 +54,20 @@ described here, say TaskManager does not have it (do not invent screens such as
 ## Tasks
 - Types: Story, Task, Bug. Statuses: To Do, In Progress, In Review, Done.
   Priority: high / medium / low. Optional: assignee, deadline, story points,
-  estimated hours, epic, parent story.
+  estimated hours, epic, story (puts the task under a story, see below).
 - Create: Kanban → "Add task" (or "+" on a column), or in the Calendar view click a day.
 - Click a task card to open its details (delete is in the details too): description, status, priority, assignee,
   deadline, sub-tasks ("+ Add sub-task..."), comments, dependencies ("Add
   dependency..."; a task with an unfinished dependency is Blocked) and Auto-start
   (moves to In Progress when its dependencies are done).
 - A parent task can only be Done when all its sub-tasks are Done.
+- Levels, as in Jira: Epic → Story / Task / Bug (one level, side by side) →
+  sub-tasks. Only ONE level of sub-tasks: a task that is itself under another
+  task (a sub-task, or a task put under a story) cannot have sub-tasks, so its
+  details have no Sub-tasks tab and "+ Add sub-task" is not there. To split it
+  up, first take it out of its parent (Story field → none, or the unlink button
+  on its Roadmap row; it keeps its epic), then add sub-tasks to it. A task that
+  has sub-tasks cannot be put under another task.
 - Kanban: drag cards between columns to change status; tick several cards to
   drag them together (or delete them) at once; switch between Board, List and
   Calendar views; Filter by assignee (team workspaces), priority, type, search.
@@ -70,11 +77,13 @@ described here, say TaskManager does not have it (do not invent screens such as
   "Regenerate (AI)"); AI estimate suggests story points (Agree / Not accurate).
 
 ## Epics and stories (Roadmap)
-- Roadmap shows Epics → Stories → Tasks with progress at each level.
+- Roadmap shows each epic with its stories (and the tasks under each story) and
+  its other tasks, with progress at each level.
 - "Create New Epic" (name, colour, description, due date, status). Under an epic:
   "+ Story", "+ Task", or "Add existing" to link tasks; remove a task from a story
   or epic from its row. Tasks not in any epic are grouped under "Not in an epic".
-- A story cannot be a sub-task. A task under a story follows the story's epic.
+- A story cannot be a sub-task. A task under a story is that story's sub-task
+  (listed in the story's Sub-tasks tab) and follows the story's epic.
   The Epic and Story fields are also in the create-task form and task details.
 
 ## Sprints (Scrum projects)
