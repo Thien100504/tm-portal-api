@@ -112,6 +112,7 @@ class ReportInsights(BaseModel):
     has_data: bool = True  # anything done or open to analyse
     ai_enabled: bool = True  # the workspace uses AI
     ai_configured: bool = False  # the server has a key
+    ai_limited: bool = False  # the user's AI budget is used up for now
     model: str = ""
     generated_at: datetime
     cached: bool = False
