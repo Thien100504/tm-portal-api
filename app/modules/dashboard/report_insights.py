@@ -154,8 +154,13 @@ def _facts(m: ReportMetrics, current: OnTimeReport, stats: PersonalStats) -> str
     before = (
         f"{m.previous_on_time_rate}%" if m.previous_on_time_rate is not None else "n/a"
     )
+    scope = (
+        "the team of the projects this user manages"
+        if current.scope == "team"
+        else "the user's own tasks"
+    )
     lines = [
-        f"- Scope: {'the team of the projects this user manages' if current.scope == 'team' else "the user's own tasks"}",
+        f"- Scope: {scope}",
         f"- Period: {current.date_from} to {current.date_to}",
         f"- Done in the period: {m.done} (previous period of the same length: {m.previous_done})",
         f"- On-time rate: {rate} (previous period: {before}); late: {m.late}, "
