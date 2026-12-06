@@ -24,7 +24,9 @@ def _ws(owner_id, type="team"):
 def _db(scalars=()):
     db = MagicMock()
     db.scalar = AsyncMock(side_effect=list(scalars))
-    db.execute = AsyncMock()
+    db.execute = AsyncMock(
+        return_value=MagicMock()
+    )  # rows of UPDATE ... RETURNING: none
     db.commit = AsyncMock()
     db.delete = AsyncMock()
     db.rollback = AsyncMock()

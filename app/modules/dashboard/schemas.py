@@ -76,6 +76,47 @@ class OnTimeReport(BaseModel):
     members: list[OnTimeMember] = []
 
 
+class ReportMetrics(BaseModel):
+    done: int  # finished in the period
+    previous_done: int  # in the period of the same length before it
+    on_time: int
+    late: int
+    on_time_rate: float | None
+    previous_on_time_rate: float | None
+    avg_days_late: float | None
+    overdue_now: int
+    due_this_week: int
+    blocked: int
+
+
+class ReportSignal(BaseModel):
+    type: Literal["risk", "warning", "success"]
+    key: str  # i18n key of the UI (reports.ai.signal.*)
+    params: dict[str, str | int | float] = {}
+
+
+class ReportInsights(BaseModel):
+    date_from: date
+    date_to: date
+    previous_from: date
+    previous_to: date
+    scope: Literal["team", "me"]
+    metrics: ReportMetrics
+    signals: list[ReportSignal] = []  # fixed rules, always there
+    # written by the model; empty when AI is off, not set up or failed
+    summary: str | None = None
+    highlights: list[str] = []
+    risks: list[str] = []
+    recommendations: list[str] = []
+    ai_powered: bool = False
+    has_data: bool = True  # anything done or open to analyse
+    ai_enabled: bool = True  # the workspace uses AI
+    ai_configured: bool = False  # the server has a key
+    model: str = ""
+    generated_at: datetime
+    cached: bool = False
+
+
 # ── Personal stats (every user) ──────────────────────────────────────
 
 
