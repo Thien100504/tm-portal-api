@@ -10,6 +10,7 @@ from sqlalchemy import update as sa_update
 from app.core.text_search import contains_text
 from app.events.task_events import task_events
 from app.models.epic import Epic
+from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
 from app.modules.ai.user_time import local_day
@@ -56,6 +57,21 @@ SUSPICIOUS_TITLES = (
     "hello",
     "xin chào",  # vi-ok: Vietnamese user phrase
 )
+
+
+async def _after_project_end(db, task, tz) -> str:
+    """A note for the model when the task's deadline falls after the project's
+    end date (allowed, but the user should hear it)."""
+    if not task.deadline:
+        return ""
+    end = await db.scalar(select(Project.end_date).where(Project.id == task.project_id))
+    day = local_day(task.deadline, tz)
+    if end and day and str(day) > str(end):
+        return (
+            f" Note: this deadline is after the project's end date ({end}); "
+            "tell the user so they can move one of them."
+        )
+    return ""
 
 
 async def _create_task(
@@ -150,8 +166,9 @@ async def _create_task(
     toast = _toast("success", "chatbot.toast.task_created", title=task.title)
     where = f", in sprint '{sprint_name}'" if sprint_name else ""
     due = f", deadline {local_day(task.deadline, tz)}" if task.deadline else ""
+    late = await _after_project_end(db, task, tz)
     return _ok(
-        f"created task '{task.title}' (priority {task.priority}{due}{who}{where})",
+        f"created task '{task.title}' (priority {task.priority}{due}{who}{where}).{late}",
         toast,
     )
 
@@ -270,9 +287,10 @@ async def _update_task(
     await background()
 
     toast = _toast("success", "chatbot.toast.task_updated", title=task.title)
+    late = await _after_project_end(db, task, tz)
     return _ok(
         f"updated task '{task.title}' (status: {task.status}, priority: {task.priority}, "
-        f"deadline: {local_day(task.deadline, tz)})",
+        f"deadline: {local_day(task.deadline, tz)}).{late}",
         toast,
     )
 

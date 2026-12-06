@@ -208,8 +208,14 @@ async def poll_updates() -> None:
             kind = json.loads(raw).get("kind")
             found = _chat_from(msg)
             problem = _wrong_place(kind, found)
-            if not problem:
-                await r.set(_result_key(code), json.dumps(found), ex=LINK_TTL)
+            # one use: the first chat to send the code wins; a later /link with
+            # the same code (someone else who saw it) changes nothing
+            if not problem and not await r.set(
+                _result_key(code), json.dumps(found), ex=LINK_TTL, nx=True
+            ):
+                problem = (
+                    "⚠️ TaskFlow: mã này đã được dùng. / This code was already used."
+                )
             # sent from the wrong place, the code stays unused: send it again
             try:
                 reply: dict[str, Any] = {

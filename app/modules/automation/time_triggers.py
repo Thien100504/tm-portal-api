@@ -29,6 +29,7 @@ from app.models.task import Task
 from app.models.user import User
 from app.modules.automation.manager import automation_manager
 from app.modules.notifications import service as notif_svc
+from app.modules.projects.membership import active_member_ids
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +122,16 @@ async def _claim(db: AsyncSession, task: Task, trigger: str, mark: str) -> bool:
 
 async def _remind(db: AsyncSession, task: Task, trigger: str) -> None:
     reminder = REMINDERS.get(trigger)
-    user_id = task.assignee_id or task.created_by
-    if not reminder or not user_id:
+    if not reminder:
+        return
+    # the assignee, or the creator; only someone still in the project
+    still_in = await active_member_ids(
+        db, task.project_id, [task.assignee_id, task.created_by]
+    )
+    user_id = next(
+        (u for u in (task.assignee_id, task.created_by) if u in still_in), None
+    )
+    if not user_id:
         return
     user = await db.get(User, user_id)
     deadline = task.deadline.strftime("%Y-%m-%d %H:%M") if task.deadline else ""

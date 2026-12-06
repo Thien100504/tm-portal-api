@@ -194,4 +194,7 @@ async def leave_workspace(db: AsyncSession, ws: Workspace, user: User) -> None:
         )
         .values(is_deleted=True, deleted_at=now)
     )
+    from app.modules.projects.membership import unassign_open_tasks
+
+    await unassign_open_tasks(db, user.id, project_ids)
     await db.commit()
