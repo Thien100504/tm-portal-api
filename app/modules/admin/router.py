@@ -12,6 +12,7 @@ from app.modules.admin import audit, system
 from app.modules.admin.manager import admin_manager
 from app.modules.admin.schemas import (
     AdminAuditLogPage,
+    AdminPasswordReset,
     AdminProjectPage,
     AdminProjectResponse,
     AdminUserPage,
@@ -113,17 +114,13 @@ async def update_user_profile(
 @router.put("/users/{user_id}/reset-password", response_model=AdminUserResponse)
 async def reset_user_password(
     user_id: UUID,
-    new_password: str = Body(..., embed=True),
+    body: AdminPasswordReset,
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_admin),
 ):
-    """Reset a user's password (admin only)."""
-    if len(new_password) < 6:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="admin.password_too_short"
-        )
+    """Reset a user's password (admin only), under the sign-up rules."""
     return await admin_manager.reset_user_password(
-        db, user_id, new_password, actor=current_user
+        db, user_id, body.new_password, actor=current_user
     )
 
 

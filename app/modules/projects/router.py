@@ -98,6 +98,7 @@ async def create_project(
         db, project_in.workspace_id, current_user.id
     ):
         raise HTTPException(status_code=403, detail="project.workspace_forbidden")
+    _check_dates(project_in.start_date, project_in.end_date)
     await ensure_workspace_id_active(db, project_in.workspace_id)
     await _check_methodology(db, project_in.workspace_id, project_in.methodology)
     return await project_manager.create_project_with_owner(
@@ -125,9 +126,22 @@ async def update_project(
 ):
     """Update a project. Requires the owner or a Project Manager."""
     project = await get_project_pm_access(project_id, db, current_user)
+    # a field left out keeps its value: check the dates the project will have
+    sent = project_in.model_fields_set
+    _check_dates(
+        project_in.start_date if "start_date" in sent else project.start_date,
+        project_in.end_date if "end_date" in sent else project.end_date,
+    )
     if project_in.methodology:
         await _check_methodology(db, project.workspace_id, project_in.methodology)
     return await project_manager.update(db, db_obj=project, obj_in=project_in)
+
+
+def _check_dates(start, end) -> None:
+    """The end of a project is not before its start (the AI tool checked it, the
+    forms did not)."""
+    if start and end and end < start:
+        raise HTTPException(status_code=422, detail="project.error_end_before_start")
 
 
 async def _check_methodology(

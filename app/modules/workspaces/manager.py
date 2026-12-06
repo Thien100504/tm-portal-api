@@ -692,6 +692,11 @@ class WorkspaceManager:
             )
             .values(is_deleted=True, deleted_at=now)
         )
+        from app.modules.projects.membership import unassign_open_tasks
+
+        await unassign_open_tasks(
+            db, user_id, select(Project.id).where(Project.workspace_id == workspace_id)
+        )
         try:
             await db.commit()
         except IntegrityError as e:

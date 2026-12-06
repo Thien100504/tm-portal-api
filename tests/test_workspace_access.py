@@ -149,8 +149,10 @@ async def test_removing_a_member_ends_their_project_memberships():
     with _owner_check(ws):
         await workspace_manager.remove_workspace_member(db, ws.id, uuid.uuid4(), owner)
     assert member.is_deleted is True and member.deleted_at is not None
-    sql = str(db.execute.await_args.args[0])
-    assert sql.startswith("UPDATE project_members")
+    sqls = [str(c.args[0]) for c in db.execute.await_args_list]
+    assert any(q.startswith("UPDATE project_members") for q in sqls)
+    # and they are taken off the open tasks of its projects
+    assert any(q.startswith("UPDATE tasks SET assignee_id") for q in sqls)
 
 
 @pytest.mark.asyncio

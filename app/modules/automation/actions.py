@@ -215,6 +215,10 @@ class SendCustomNotificationAction(ActionHandler):
         if "managers" in roles:
             recipients.extend(await _project_managers(db, task.project_id))
         recipients = list(dict.fromkeys(recipients))  # once each, in order
+        from app.modules.projects.membership import active_member_ids
+
+        still_in = await active_member_ids(db, task.project_id, recipients)
+        recipients = [uid for uid in recipients if uid in still_in]
         if not recipients:
             return False
 
