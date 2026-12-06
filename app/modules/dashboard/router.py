@@ -4,6 +4,7 @@ Dashboard Router
 Endpoints:
   GET /api/v1/dashboard/stats        → personal stats (every user)
   GET /api/v1/dashboard/on-time      → on-time report per member
+  GET /api/v1/dashboard/report-insights → AI analysis of the Reports page
   GET /api/v1/dashboard/admin-stats  → system-wide stats (admin only)
 
 Design:
@@ -25,7 +26,13 @@ from app.models.user import User
 from app.modules.auth.dependencies import get_current_active_user
 from app.modules.dashboard.manager import dashboard_manager
 from app.modules.dashboard.on_time import get_on_time_report
-from app.modules.dashboard.schemas import AdminStats, OnTimeReport, PersonalStats
+from app.modules.dashboard.report_insights import get_report_insights
+from app.modules.dashboard.schemas import (
+    AdminStats,
+    OnTimeReport,
+    PersonalStats,
+    ReportInsights,
+)
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -80,6 +87,35 @@ async def get_on_time(
     """
     return await get_on_time_report(
         db, current_user, workspace_id, project_id, date_from, date_to
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────
+# GET /api/v1/dashboard/report-insights — AI analysis of the report
+# ─────────────────────────────────────────────────────────────────────
+
+
+@router.get("/report-insights", response_model=ReportInsights)
+async def report_insights(
+    workspace_id: uuid.UUID | None = Query(None, description="Filter by workspace"),
+    date_from: date | None = Query(
+        None, description="First day (default: 30 days ago)"
+    ),
+    date_to: date | None = Query(None, description="Last day (default: today)"),
+    lang: str = Query("vi", description="Language: 'vi' or 'en'"),
+    refresh: bool = Query(False, description="Analyse again instead of the kept copy"),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    The period of the report compared with the one before it: signals by fixed
+    rules (always), and when the workspace uses AI and a key is set, a summary,
+    highlights, risks and recommendations written by the model. Kept for 15
+    minutes per user, period and language; refresh=true analyses again (5 times
+    per 10 minutes).
+    """
+    return await get_report_insights(
+        db, current_user, workspace_id, date_from, date_to, lang, refresh
     )
 
 
