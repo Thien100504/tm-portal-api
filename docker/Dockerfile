@@ -56,5 +56,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Expose port
 EXPOSE 8000
 
-# Start the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# Start the application. Uvicorn takes its worker count from WEB_CONCURRENCY:
+# two processes for the 2-vCPU production host (load test, report section 4.5:
+# about a third more throughput than one). Running several is safe: WebSocket
+# events go through Redis pub/sub, outbox rows are claimed with SKIP LOCKED,
+# and each process has its own DB pool (DB_POOL_SIZE + DB_MAX_OVERFLOW).
+# Set WEB_CONCURRENCY to change it without rebuilding.
+ENV WEB_CONCURRENCY=2
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
