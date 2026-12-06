@@ -109,6 +109,7 @@ class ReportInsights(BaseModel):
     risks: list[str] = []
     recommendations: list[str] = []
     ai_powered: bool = False
+    has_data: bool = True  # anything done or open to analyse
     ai_enabled: bool = True  # the workspace uses AI
     ai_configured: bool = False  # the server has a key
     model: str = ""

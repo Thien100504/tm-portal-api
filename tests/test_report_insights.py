@@ -338,6 +338,23 @@ async def test_analyse_again_skips_the_copy_and_is_limited(monkeypatch):
     assert e.value.status_code == 429
 
 
+@pytest.mark.asyncio
+async def test_nothing_to_analyse_skips_the_model(monkeypatch):
+    db, calls = _env(monkeypatch)
+    empty = stats(todo=0, in_progress=0)
+    monkeypatch.setattr(
+        ri.dashboard_manager, "get_personal_stats", AsyncMock(return_value=empty)
+    )
+
+    async def nothing(db, user, ws, project, start, end):
+        return report(start=start, end=end)
+
+    monkeypatch.setattr(ri, "get_on_time_report", nothing)
+    result = await ri.get_report_insights(db, USER, None, D0, D1, "vi")
+    assert calls["asked"] == 0
+    assert result.has_data is False and not result.ai_powered and result.signals == []
+
+
 def test_the_cache_key_holds_user_period_and_language():
     key = ri._cache_key("u", None, D0, D1, "en")
     assert key == "report-ai:u:all:2026-11-07:2026-12-06:en"

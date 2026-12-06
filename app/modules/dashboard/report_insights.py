@@ -155,7 +155,7 @@ def _facts(m: ReportMetrics, current: OnTimeReport, stats: PersonalStats) -> str
         f"{m.previous_on_time_rate}%" if m.previous_on_time_rate is not None else "n/a"
     )
     lines = [
-        f"- Scope: {'the team of the projects this user manages' if current.scope == 'team' else 'the user own tasks'}",
+        f"- Scope: {'the team of the projects this user manages' if current.scope == 'team' else "the user's own tasks"}",
         f"- Period: {current.date_from} to {current.date_to}",
         f"- Done in the period: {m.done} (previous period of the same length: {m.previous_done})",
         f"- On-time rate: {rate} (previous period: {before}); late: {m.late}, "
@@ -334,6 +334,15 @@ async def get_report_insights(
     await db.commit()
 
     m = metrics_of(current, previous, stats)
+    # nothing done in either period and nothing open: nothing for the model to read
+    has_data = bool(
+        m.done
+        or m.previous_done
+        or m.overdue_now
+        or stats.my_tasks.todo
+        or stats.my_tasks.in_progress
+        or stats.my_tasks.review
+    )
     result = ReportInsights(
         date_from=date_from,
         date_to=date_to,
@@ -342,21 +351,12 @@ async def get_report_insights(
         scope=current.scope,
         metrics=m,
         signals=build_signals(m, current, stats),
+        has_data=has_data,
         ai_enabled=ai_enabled,
         ai_configured=llm.is_configured(),
         generated_at=datetime.now(UTC),
     )
-    if (
-        ai_enabled
-        and result.ai_configured
-        and (
-            m.done
-            or m.previous_done
-            or m.overdue_now
-            or stats.my_tasks.todo
-            or stats.my_tasks.in_progress
-        )
-    ):
+    if ai_enabled and result.ai_configured and has_data:
         reply = await ask_model(_facts(m, current, stats), lang)
         if reply:
             result = result.model_copy(
