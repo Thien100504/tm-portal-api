@@ -1,5 +1,6 @@
 """Someone who left a project (or was removed) gets no more news of its tasks
-and is taken off its open tasks, against a real Postgres.
+and is taken off its open tasks, while everyone who can still open the project
+(workspace owner and members included) keeps getting it; against a real Postgres.
 
 Runs only when TEST_PG_URL points to an empty, throwaway database."""
 
@@ -99,6 +100,52 @@ async def test_only_people_still_in_the_project_count(db):
 
 
 @pytest.mark.asyncio
+async def test_notifications_follow_who_can_open_the_project(db):
+    """Same rule as get_project_for_user: a workspace owner or Workspace Admin
+    who is not in the project still hears about its tasks."""
+    ws, _, p = await _setup(db)
+    for name in ("WsAdmin", "Gone"):
+        p[name] = User(
+            id=uuid.uuid4(),
+            email=f"{name.lower()}-{uuid.uuid4().hex[:6]}@example.com",
+            full_name=name,
+            system_role="user",
+            is_active=True,
+        )
+    db.add_all([p["WsAdmin"], p["Gone"]])
+    await db.flush()
+    db.add_all(
+        [
+            WorkspaceMember(workspace_id=ws.id, user_id=p["WsAdmin"].id),
+            WorkspaceMember(workspace_id=ws.id, user_id=p["Gone"].id, is_deleted=True),
+        ]
+    )
+    # Lan's own project: the workspace owner and WsAdmin are not in it
+    lans = Project(name="Lan's", workspace_id=ws.id, owner_id=p["Lan"].id)
+    db.add(lans)
+    await db.flush()
+    await db.commit()
+
+    names = ("Owner", "WsAdmin", "Lan", "Minh", "Gone", "Out")
+    counted = await active_member_ids(db, lans.id, [p[n].id for n in names])
+    for name in names:
+        can_open = (
+            await project_manager.get_project_for_user(db, lans.id, p[name].id)
+            is not None
+        )
+        assert can_open == (p[name].id in counted), name
+    assert counted == {p[n].id for n in ("Owner", "WsAdmin", "Lan", "Minh")}
+
+    # the workspace owner created a task in Lan's project: told when it is done
+    task = _task(db, lans, p["Lan"], p["Owner"])
+    await db.commit()
+    # Minh (a member) marks it done
+    ctx = SimpleNamespace(event_type="task.updated", db=db, task=task, actor=p["Minh"])
+    await StakeholderHandler().handle(ctx)
+    assert ctx.stakeholders == {p["Lan"].id, p["Owner"].id}
+
+
+@pytest.mark.asyncio
 async def test_leaving_takes_the_member_off_open_tasks_only(db):
     ws, project, p = await _setup(db)
     open_task = _task(db, project, p["Lan"], p["Owner"])
@@ -120,13 +167,21 @@ async def test_removing_from_the_workspace_or_the_project_unassigns_too(db):
     minh_task = _task(db, project, p["Minh"], p["Owner"])
     await db.commit()
 
-    await workspace_manager.remove_workspace_member(db, ws.id, p["Lan"].id, p["Owner"])
-    await project_manager.remove_member(db, project.id, p["Minh"].id)
-    await db.commit()
+    pushed = AsyncMock()
+    with patch("app.modules.websocket.manager.manager.broadcast_to_project", pushed):
+        await workspace_manager.remove_workspace_member(
+            db, ws.id, p["Lan"].id, p["Owner"]
+        )
+        await project_manager.remove_member(db, project.id, p["Minh"].id)
+        await db.commit()
 
     await db.refresh(lan_task)
     await db.refresh(minh_task)
     assert lan_task.assignee_id is None and minh_task.assignee_id is None
+    # open boards refetch, so nobody still sees the old name on the cards
+    assert pushed.await_count == 2
+    assert {c.args[0] for c in pushed.await_args_list} == {project.id}
+    assert pushed.await_args.args[1] == {"action": "invalidate", "entity": "tasks"}
 
 
 @pytest.mark.asyncio
@@ -142,6 +197,16 @@ async def test_task_events_skip_someone_who_left(db):
     assert ctx.stakeholders == {p["Lan"].id}
 
 
+async def _gone(db, user):
+    """Out of the project and of the workspace (a workspace member can still open it)."""
+    for model in (ProjectMember, WorkspaceMember):
+        await db.execute(
+            model.__table__.update()
+            .where(model.user_id == user.id)
+            .values(is_deleted=True)
+        )
+
+
 @pytest.mark.asyncio
 async def test_reminders_go_to_someone_still_in_the_project(db):
     ws, project, p = await _setup(db)
@@ -151,20 +216,12 @@ async def test_reminders_go_to_someone_still_in_the_project(db):
     sent = AsyncMock()
     with patch.object(time_triggers.notif_svc, "create_and_push", sent):
         # the assignee left without the task being unassigned (older data)
-        await db.execute(
-            ProjectMember.__table__.update()
-            .where(ProjectMember.user_id == p["Lan"].id)
-            .values(is_deleted=True)
-        )
+        await _gone(db, p["Lan"])
         await time_triggers._remind(db, task, "task.overdue")
         assert sent.await_args.kwargs["user_id"] == p["Minh"].id  # the creator instead
 
         sent.reset_mock()
-        await db.execute(
-            ProjectMember.__table__.update()
-            .where(ProjectMember.user_id == p["Minh"].id)
-            .values(is_deleted=True)
-        )
+        await _gone(db, p["Minh"])
         await time_triggers._remind(db, task, "task.overdue")
         sent.assert_not_awaited()  # nobody left to remind
 
