@@ -111,8 +111,11 @@ async def report_insights(
     The period of the report compared with the one before it: signals by fixed
     rules (always), and when the workspace uses AI and a key is set, a summary,
     highlights, risks and recommendations written by the model. Kept for 15
-    minutes per user, period and language; refresh=true analyses again (5 times
-    per 10 minutes).
+    minutes per user, period and language; refresh=true analyses again. Calls
+    that reach the model count against one budget per user (10 per 10 minutes):
+    over it a view gets the signals only (ai_limited), refresh=true a 429.
+    With no workspace_id, the model is used only if every workspace the user
+    can see has AI on.
     """
     return await get_report_insights(
         db, current_user, workspace_id, date_from, date_to, lang, refresh
