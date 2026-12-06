@@ -433,6 +433,7 @@ async def test_remove_workspace_member_success():
     mem.is_deleted = False
     db.scalar = AsyncMock(return_value=mem)
     db.commit = AsyncMock()
+    db.execute = AsyncMock(return_value=MagicMock())
 
     await workspace_manager.remove_workspace_member(db, ws.id, uuid.uuid4(), user)
     assert mem.is_deleted is True
